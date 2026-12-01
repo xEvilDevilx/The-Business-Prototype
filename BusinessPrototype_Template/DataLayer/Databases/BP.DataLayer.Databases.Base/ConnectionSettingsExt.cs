@@ -1,8 +1,9 @@
-﻿using BP.Database;
+﻿using System;
+
+using BP.Database;
 using BP.Database.Base;
 using BP.DataLayer.Databases.Base.Enums;
 using BP.SDK.Log;
-using System;
 
 namespace BP.DataLayer.Databases.Base
 {
@@ -10,6 +11,7 @@ namespace BP.DataLayer.Databases.Base
     /// Presents Connection Settings data
     /// 
     /// 2018/10/17 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class ConnectionSettingsExt : ConnectionSettings
     {
@@ -23,66 +25,75 @@ namespace BP.DataLayer.Databases.Base
         /// </summary>
         public string ConnectionString
         {
-            get
-            {
-                var connectionString = CreateConnectionString();
-                return connectionString;
-            }
+            get { return CreateConnectionString(); }
         }
 
         /// <summary>
         /// Use for Create a Connection String
         /// </summary>
-        /// <returns></returns>
         private string CreateConnectionString()
         {
-            Logger.Log.Debug("ConnectionSettingsExt. CreateConnectionString");
+            Logger.Log.Debug("ConnectionSettingsExt. CreateConnectionString. Enter");
 
-            if (string.IsNullOrEmpty(SqlServerName))
-                throw new ArgumentNullException(nameof(SqlServerName));
-
-            if (string.IsNullOrEmpty(DatabaseName))
-                throw new ArgumentNullException(nameof(DatabaseName));
-
-            if (!WindowsAuth && string.IsNullOrEmpty(DatabaseUserName))
-                throw new ArgumentNullException(nameof(DatabaseUserName),
-                    @"In the Connection Settings set to use a SQL Server Authentication, therefore 
-                    DatabaseUserName can not be null or empty!");
-
-            if (!WindowsAuth && string.IsNullOrEmpty(DatabaseUserPassword))
-                throw new ArgumentNullException(nameof(DatabaseUserPassword),
-                    @"In the Connection Settings set to use a SQL Server Authentication, therefore 
-                    DatabaseUserPassword can not be null or empty!");
-
-            // Sql Server Name
             var sqlServerName = SqlServerName;
-
-            // Database name
-            string dbName = DatabaseName;
-
-            // Windows Authantication
-            bool windowsAuth = WindowsAuth;
-
-            // Database User Name
-            string dbUserName = string.Empty;
-            if (!windowsAuth)
-                dbUserName = DatabaseUserName;
-
-            // Database User Password
-            var dbUserPassword = string.Empty;
-            if (!windowsAuth)
-                dbUserPassword = DatabaseUserPassword;
-
-            // Connection Type
+            var dbName = DatabaseName;
+            var windowsAuth = WindowsAuth;
+            var dbUserName = DatabaseUserName;
+            var dbUserPassword = DatabaseUserPassword;
             var connectionType = ConnectionType;
 
-            // Connection String for Master database
-            string connectionString = DatabaseUtils.CreateConnectionString(sqlServerName, dbName, windowsAuth,
-                dbUserName, dbUserPassword, connectionType);
+            if (string.IsNullOrEmpty(sqlServerName))
+                throw new ArgumentNullException(nameof(SqlServerName), "SqlServerName must be set.");
 
-            Logger.Log.InfoFormat("ConnectionSettingsExt. CreateConnectionString. The Connection String is created: [{0}]",
-                connectionString);
+            if (string.IsNullOrEmpty(dbName))
+                throw new ArgumentNullException(nameof(DatabaseName), "DatabaseName must be set.");
+
+            if (!windowsAuth && string.IsNullOrEmpty(dbUserName))
+                throw new ArgumentNullException(nameof(DatabaseUserName), "SQL Server Authentication is enabled, so DatabaseUserName is required.");
+
+            if (!windowsAuth && string.IsNullOrEmpty(dbUserPassword))
+                throw new ArgumentNullException(nameof(DatabaseUserPassword), "SQL Server Authentication is enabled, so DatabaseUserPassword is required.");
+
+            var connectionString = DatabaseUtils.CreateConnectionString(
+                sqlServerName,
+                dbName,
+                windowsAuth,
+                windowsAuth ? string.Empty : dbUserName,
+                windowsAuth ? string.Empty : dbUserPassword,
+                connectionType);
+
+            Logger.Log.Debug($"ConnectionSettingsExt. CreateConnectionString. Connection String created: [{MaskPassword(connectionString)}]");
+            Logger.Log.Debug("ConnectionSettingsExt. CreateConnectionString. Exit");
             return connectionString;
+        }
+
+        /// <summary>
+        /// Masks Password/Pwd values in a connection string for safe logging.
+        /// </summary>
+        private static string MaskPassword(string connectionString)
+        {
+            if (string.IsNullOrEmpty(connectionString))
+                return connectionString;
+
+            try
+            {
+                var builder = new System.Data.Common.DbConnectionStringBuilder
+                {
+                    ConnectionString = connectionString
+                };
+
+                foreach (var key in new[] { "Password", "Pwd" })
+                {
+                    if (builder.ContainsKey(key))
+                        builder[key] = "***";
+                }
+
+                return builder.ConnectionString;
+            }
+            catch
+            {
+                return "<unprintable connection string>";
+            }
         }
     }
 }

@@ -18,15 +18,15 @@ namespace BP.DataService.WinService.Contracts
     /// Presents Data Service Contract functionality
     /// 
     /// 2018/09/17 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
-    [ServiceBehavior(ConcurrencyMode = ConcurrencyMode.Reentrant, IncludeExceptionDetailInFaults = true,
-        InstanceContextMode = InstanceContextMode.Single)]
+    [ServiceBehavior(ConcurrencyMode = ConcurrencyMode.Reentrant, IncludeExceptionDetailInFaults = true, InstanceContextMode = InstanceContextMode.Single)]
     public class DataServiceContract : DataServiceHostPlugin<IDataServiceContract>, IDataServiceContract, IDisposable
     {
         #region Variables
 
-        /// <summary>Plugin Manager</summary>
-        private IPluginManager<IDataServiceHostPlugin> _pluginManager;
+        private readonly IPluginManager<IDataServiceHostPlugin> _pluginManager;
+        private bool _disposed;
 
         #endregion
 
@@ -37,12 +37,14 @@ namespace BP.DataService.WinService.Contracts
         /// </summary>
         public DataServiceContract()
         {
-            Logger.Log.Debug("DataServiceContract. Ctr");
+            Logger.Log.Debug("DataServiceContract. Ctr. Enter");
 
             _pluginManager = new PluginManager<IDataServiceHostPlugin>();
-            var currentPath = Directory.GetCurrentDirectory();
-            var pluginsPath = $"{currentPath}/Plugins";
+
+            var pluginsPath = Path.Combine(Directory.GetCurrentDirectory(), "Plugins");
             _pluginManager.LoadPlugins(pluginsPath);
+
+            Logger.Log.Debug("DataServiceContract. Ctr. Exit");
         }
 
         #endregion
@@ -56,10 +58,39 @@ namespace BP.DataService.WinService.Contracts
         /// </summary>
         public void Dispose()
         {
-            if (_pluginManager is IDisposable)
-                ((IDisposable)_pluginManager).Dispose();
+            if (_disposed)
+                return;
 
-            _pluginManager.Plugins.Clear();
+            Logger.Log.Debug("DataServiceContract. Dispose. Enter");
+
+            try
+            {
+                // Deactivate plugins before disposing the manager.
+                foreach (var plugin in _pluginManager.Plugins.Values)
+                {
+                    if (plugin.IsActive)
+                    {
+                        try
+                        {
+                            plugin.PluginData?.Stop();
+                        }
+                        catch (Exception ex)
+                        {
+                            Logger.Log.Error($"DataServiceContract. Dispose. Failed to stop plugin: {ex.Message}");
+                        }
+                    }
+                }
+
+                (_pluginManager as IDisposable)?.Dispose();
+            }
+            finally
+            {
+                _disposed = true;
+                base.Dispose();
+                GC.SuppressFinalize(this);
+            }
+
+            Logger.Log.Debug("DataServiceContract. Dispose. Exit");
         }
 
         #endregion
@@ -71,82 +102,82 @@ namespace BP.DataService.WinService.Contracts
         /// <returns></returns>
         public async Task<DataContractQueryResult> StartPlugin(string pluginName)
         {
-            return await Task.Factory.StartNew(() =>
-            {
-                string message = string.Empty;
+            Logger.Log.Debug($"DataServiceContract. StartPlugin. Plugin: {pluginName}");
 
+            if (string.IsNullOrWhiteSpace(pluginName))
+                throw new ArgumentException("Plugin name is empty.", nameof(pluginName));
+
+            ThrowIfDisposed();
+
+            return await Task.Run(() =>
+            {
                 try
                 {
-                    Logger.Log.DebugFormat("DataServiceContract. StartPlugin. Plugin name: {0}", pluginName);
-
                     var pluginExists = CheckPluginExists(pluginName);
                     if (pluginExists.ResultState == ResultStateTypes.Failed)
                         return pluginExists;
-                    
-                    if (!_pluginManager.Plugins[pluginName].IsActive)
+
+                    var plugin = _pluginManager.Plugins[pluginName];
+                    if (!plugin.IsActive)
                     {
-                        _pluginManager.Plugins[pluginName].PluginData.Start(ConnectionSettings);
-                        _pluginManager.Plugins[pluginName].IsActive = true;
-                        Logger.Log.InfoFormat("DataServiceContract. StartPlugin. {0} started.", pluginName);
-                    }
-                    else
-                    {
-                        message = $"Plugin {pluginName} already started!";
-                        Logger.Log.InfoFormat("DataServiceContract. StartPlugin. {0}", message);
+                        plugin.PluginData.Start(ConnectionSettings);
+                        plugin.IsActive = true;
+                        Logger.Log.Info($"DataServiceContract. StartPlugin. {pluginName} started.");
+                        return new DataContractQueryResult(ResultStateTypes.Success, -1, string.Empty);
                     }
 
-                    // System.Threading.Thread.Sleep(5000); -- uncomment if query will execute not in time
+                    var message = $"Plugin {pluginName} already started!";
+                    Logger.Log.Info($"DataServiceContract. StartPlugin. {message}");
                     return new DataContractQueryResult(ResultStateTypes.Success, -1, message);
                 }
-                catch(Exception ex)
-                {                    
-                    message = $"Error occured in Start {pluginName} plugin!";
-                    Logger.Log.ErrorFormat("DataServiceContract. StartPlugin. Details: {0}. {1}. Stacktrace: {2}",
-                        message, ex.Message, ex.StackTrace);
+                catch (Exception ex)
+                {
+                    var message = $"Error occured in Start {pluginName} plugin!";
+                    Logger.Log.Error($"DataServiceContract. StartPlugin. Details: {message}. {ex.Message}. Stacktrace: {ex.StackTrace}");
                     return new DataContractQueryResult(ResultStateTypes.Failed, -1, message);
                 }
             });
         }
-        
+
         /// <summary>
         /// Use for Stop Plugin by plugin name
         /// </summary>
         /// <param name="pluginName">Name of the Plugin</param>
         /// <returns></returns>
         public async Task<DataContractQueryResult> StopPlugin(string pluginName)
-        {            
-            return await Task.Factory.StartNew(() =>
-            {
-                string message = string.Empty;
+        {
+            Logger.Log.Debug($"DataServiceContract. StopPlugin. Plugin: {pluginName}");
 
+            if (string.IsNullOrWhiteSpace(pluginName))
+                throw new ArgumentException("Plugin name is empty.", nameof(pluginName));
+
+            ThrowIfDisposed();
+
+            return await Task.Run(() =>
+            {
                 try
                 {
-                    Logger.Log.DebugFormat("DataServiceContract. StopPlugin. Plugin name: {0}", pluginName);
-
                     var pluginExists = CheckPluginExists(pluginName);
                     if (pluginExists.ResultState == ResultStateTypes.Failed)
                         return pluginExists;
 
-                    if (_pluginManager.Plugins[pluginName].IsActive)
+                    var plugin = _pluginManager.Plugins[pluginName];
+                    if (plugin.IsActive)
                     {
-                        _pluginManager.Plugins[pluginName].PluginData.Stop();
-                        _pluginManager.Plugins[pluginName].IsActive = false;
-                        Logger.Log.InfoFormat("DataServiceContract. StopPlugin. {0} stoped.", pluginName);
-                    }
-                    else
-                    {
-                        message = $"Plugin {pluginName} already stoped!";
-                        Logger.Log.InfoFormat("DataServiceContract. StopPlugin. {0}", message);
+                        plugin.PluginData.Stop();
+                        plugin.IsActive = false;
+                        Logger.Log.Info($"DataServiceContract. StopPlugin. {pluginName} stopped.");
+                        return new DataContractQueryResult(ResultStateTypes.Success, -1, string.Empty);
                     }
 
-                    // System.Threading.Thread.Sleep(5000); -- uncomment if query will execute not in time
+                    var message = $"Plugin {pluginName} already stopped!";
+                    Logger.Log.Info($"DataServiceContract. StopPlugin. {message}");
                     return new DataContractQueryResult(ResultStateTypes.Success, -1, message);
                 }
                 catch (Exception ex)
                 {
-                    message = $"Error occured in Start {pluginName} plugin!";
-                    Logger.Log.ErrorFormat("DataServiceContract. StopPlugin. Details: {0}. {1}. Stacktrace: {2}",
-                        message, ex.Message, ex.StackTrace);
+                    var message = $"Error occured in Stop {pluginName} plugin!";
+                    Logger.Log.Error($"DataServiceContract. StopPlugin. Details: {message}. {ex.Message}. Stacktrace: {ex.StackTrace}");
                     return new DataContractQueryResult(ResultStateTypes.Failed, -1, message);
                 }
             });
@@ -158,27 +189,37 @@ namespace BP.DataService.WinService.Contracts
         /// <returns></returns>
         public async Task<ResultStateTypes> CheckConnection()
         {
-            Logger.Log.Debug("DataServiceContract. CheckConnection.");
-            return await Task.Factory.StartNew(() => { return ResultStateTypes.Success; });
+            Logger.Log.Debug("DataServiceContract. CheckConnection. Enter");
+
+            if (_disposed)
+                return ResultStateTypes.Failed;
+
+            return await Task.FromResult(ResultStateTypes.Success);
         }
 
         /// <summary>
-        /// use for Chech Plugin Exists
+        /// Use for Check Plugin Exists
         /// </summary>
         /// <param name="pluginName">Name of the Plugin</param>
         /// <returns></returns>
         private DataContractQueryResult CheckPluginExists(string pluginName)
         {
-            Logger.Log.DebugFormat("DataServiceContract. CheckPluginExists. Plugin name: {0}", pluginName);
+            Logger.Log.Debug($"DataServiceContract. CheckPluginExists. Plugin: {pluginName}");
 
             if (!_pluginManager.Plugins.ContainsKey(pluginName))
             {
                 var message = $"There is no {pluginName} plugin in Plugin collection!";
-                Logger.Log.InfoFormat("DataServiceContract. CheckPluginExists. {0}", message);
+                Logger.Log.Info($"DataServiceContract. CheckPluginExists. {message}");
                 return new DataContractQueryResult(ResultStateTypes.Failed, -1, message);
             }
 
             return new DataContractQueryResult(ResultStateTypes.Success, -1, string.Empty);
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(DataServiceContract));
         }
 
         #endregion

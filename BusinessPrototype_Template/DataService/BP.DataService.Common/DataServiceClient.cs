@@ -13,6 +13,7 @@ namespace BP.DataService.Common
     /// Implements Data Service Client utils functionality
     /// 
     /// 2018/10/07 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class DataServiceClient
     {
@@ -60,7 +61,10 @@ namespace BP.DataService.Common
         /// <returns></returns>
         public static async Task Execute<T>(DSMethodLinkDelegate<T> method) where T : IDataServicePlugin
         {
-            Logger.Log.DebugFormat("DataServiceClient. Execute<{0}>", typeof(T).Name);
+            Logger.Log.Debug($"DataServiceClient. Execute<{typeof(T).Name}>. Enter");
+
+            if (method == null)
+                throw new ArgumentNullException(nameof(method));
 
             DataServiceClientPlugin<T> dsClientPlugin = null;
 
@@ -68,24 +72,22 @@ namespace BP.DataService.Common
             {
                 dsClientPlugin = new DataServiceClientPlugin<T>();
                 dsClientPlugin.Connect();
+
+                if (dsClientPlugin.State != CommunicationState.Opened)
+                    throw new CommunicationException("DataServiceClientPlugin connection to host doesn't open!");
+
                 await method((T)dsClientPlugin.TObject);
             }
             catch (Exception ex)
             {
-                var message = string.Format("Details: {0}. Stacktrace: {1}", ex.Message, ex.StackTrace);
-                Logger.Log.ErrorFormat("DataServiceClient. Execute<{0}>. {1}",
-                    typeof(T).Name, message);
-                var queryResult = new DataContractQueryResult(ResultStateTypes.Failed, -1, message);
-                if (OnErrorEvent != null)
-                    OnErrorEvent(queryResult);
+                var message = $"Details: {ex.Message}. Stacktrace: {ex.StackTrace}";
+                Logger.Log.Error($"DataServiceClient. Execute<{typeof(T).Name}>. {message}");
+
+                OnErrorEvent?.Invoke(new DataContractQueryResult(ResultStateTypes.Failed, -1, message));
             }
             finally
             {
-                var d = dsClientPlugin as IDisposable;
-                if (d != null)
-                    d.Dispose();
-
-                dsClientPlugin = default(DataServiceClientPlugin<T>);
+                dsClientPlugin?.Dispose();
             }
         }
 
@@ -98,7 +100,10 @@ namespace BP.DataService.Common
         /// <returns></returns>
         public static async Task<R> Execute<T, R>(DSReturnMethodLinkDelegate<T, R> method) where R : new() where T : IDataServicePlugin
         {
-            Logger.Log.DebugFormat("DataServiceClient. Execute<{0}, {1}>", typeof(T).Name, typeof(R).Name);
+            Logger.Log.Debug($"DataServiceClient. Execute<{typeof(T).Name}, {typeof(R).Name}>. Enter");
+
+            if (method == null)
+                throw new ArgumentNullException(nameof(method));
 
             DataServiceClientPlugin<T> dsClientPlugin = null;
 
@@ -108,28 +113,21 @@ namespace BP.DataService.Common
                 dsClientPlugin.Connect();
 
                 if (dsClientPlugin.State != CommunicationState.Opened)
-                    throw new Exception("DataServiceClientPlugin connection to host doesn't open!");
+                    throw new CommunicationException("DataServiceClientPlugin connection to host doesn't open!");
 
-                var result = await method((T)dsClientPlugin.TObject);
-                return result;
+                return await method((T)dsClientPlugin.TObject);
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
-                var message = string.Format("Details: {0}. Stacktrace: {1}", ex.Message, ex.StackTrace);
-                Logger.Log.ErrorFormat("DataServiceClient. Execute<{0}, {1}>. {2}",
-                    typeof(T).Name, typeof(R).Name, message);
-                var queryResult = new DataContractQueryResult(ResultStateTypes.Failed, -1, message);
-                if (OnErrorEvent != null)
-                    OnErrorEvent(queryResult);
+                var message = $"Details: {ex.Message}. Stacktrace: {ex.StackTrace}";
+                Logger.Log.Error($"DataServiceClient. Execute<{typeof(T).Name}, {typeof(R).Name}>. {message}");
+
+                OnErrorEvent?.Invoke(new DataContractQueryResult(ResultStateTypes.Failed, -1, message));
                 return default(R);
             }
             finally
             {
-                var d = dsClientPlugin as IDisposable;
-                if (d != null)
-                    d.Dispose();
-
-                dsClientPlugin = default(DataServiceClientPlugin<T>);
+                dsClientPlugin?.Dispose();
             }
         }
 

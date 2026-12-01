@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Data.SqlClient;
+using System.Data.Common;
 
 using BP.Database;
 using BP.Database.Interfaces;
@@ -21,17 +21,15 @@ namespace BP.DataLayer.DataProviders.Users
     /// Implements the User Group Data Provider functionality
     /// 
     /// 2018/11/09 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class UserGroupDataProvider : IDataProvider<UserGroup, UserGroupParameters>
     {
         #region Variables
 
-        /// <summary>Flag for IDisposable pattern</summary>
-        private bool _disposed = false;
-        /// <summary>Connection String</summary>
-        private string _connectionString;
-        /// <summary>Database Manager</summary>
-        private IDatabaseManager _databaseManager;
+        private bool _disposed;
+        private readonly string _connectionString;
+        private readonly IDatabaseManager _databaseManager;
 
         #endregion
 
@@ -43,10 +41,15 @@ namespace BP.DataLayer.DataProviders.Users
         /// <param name="connectionSettings">Connection Settings object</param>
         public UserGroupDataProvider(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("UserGroupDataProvider. Ctr");
+            Logger.Log.Debug("UserGroupDataProvider. Ctr. Enter");
+
+            if (connectionSettings == null)
+                throw new ArgumentNullException(nameof(connectionSettings));
 
             _connectionString = connectionSettings.ConnectionString;
             _databaseManager = new DatabaseManager(_connectionString);
+
+            Logger.Log.Debug("UserGroupDataProvider. Ctr. Exit");
         }
 
         #endregion
@@ -60,10 +63,12 @@ namespace BP.DataLayer.DataProviders.Users
         /// </summary>
         public void Dispose()
         {
-            Logger.Log.Debug("UserGroupDataProvider. Dispose");
+            Logger.Log.Debug("UserGroupDataProvider. Dispose. Enter");
 
             Dispose(true);
             GC.SuppressFinalize(this);
+
+            Logger.Log.Debug("UserGroupDataProvider. Dispose. Exit");
         }
 
         /// <summary>
@@ -72,18 +77,38 @@ namespace BP.DataLayer.DataProviders.Users
         /// <param name="disposing">Flag shows is need dispose or not need</param>
         protected virtual void Dispose(bool disposing)
         {
-            Logger.Log.Debug("UserGroupDataProvider. Dispose");
+            if (_disposed)
+                return;
 
-            if (!_disposed)
-            {
-                if (disposing)
-                    _databaseManager.Dispose();
+            if (disposing)
+                _databaseManager?.Dispose();
 
-                _disposed = true;
-            }
+            _disposed = true;
         }
 
         #endregion
+
+        private DbParameter[] BuildParameters<TParams>(TParams parameters, OperationKeyTypes operation)
+        {
+            var input = SqlParameterTools.CreateSqlParameters(parameters, operation);
+            var output = SqlParameterTools.CreateSqlParameters(new StoredProcedureResult { Result = 0, ErrorNumber = 0, ErrorMessage = string.Empty }, operation);
+            var result = new DbParameter[input.Length + output.Length];
+            Array.Copy(input, result, input.Length);
+            Array.Copy(output, 0, result, input.Length, output.Length);
+            return result;
+        }
+
+        private DatabaseQueryResult ToQueryResult(DbParameter[] parameters)
+        {
+            var spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
+            return new DatabaseQueryResult((DatabaseQueryResultTypes)spResult.Result, spResult.ErrorMessage as string ?? string.Empty);
+        }
+
+        private DatabaseQueryResult<T> ToQueryResult<T>(DbParameter[] parameters, T value)
+        {
+            var spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
+            return new DatabaseQueryResult<T>((DatabaseQueryResultTypes)spResult.Result, spResult.ErrorMessage as string ?? string.Empty, value);
+        }
 
         /// <summary>
         /// Use for Add User Group to the table
@@ -92,40 +117,20 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult Add(UserGroupParameters userGroupParameters)
         {
-            Logger.Log.Debug("UserGroupDataProvider. Add");
+            Logger.Log.Debug("UserGroupDataProvider. Add. Enter");
 
             if (userGroupParameters == null)
                 throw new ArgumentNullException(nameof(userGroupParameters));
 
-            try
-            {
-                var userGroupSqlParameters = SqlParameterTools.CreateSqlParameters<UserGroupParameters>(userGroupParameters, OperationKeyTypes.Add);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Add);
-                var parameters = new SqlParameter[userGroupSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userGroupSqlParameters, parameters, userGroupSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userGroupSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                _databaseManager.ExecuteNonQueryTransaction("PROC_ADDNEWUSERGROUP", CommandType.StoredProcedure, parameters);
+            var parameters = BuildParameters(userGroupParameters, OperationKeyTypes.Add);
+            _databaseManager.ExecuteNonQueryTransaction("PROC_ADDNEWUSERGROUP", CommandType.StoredProcedure, parameters);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
+            var result = ToQueryResult(parameters);
 
-                Logger.Log.InfoFormat("UserGroupDataProvider. Add. UserGroup[GroupName: '{0}'] successfully added to the database",
-                    userGroupParameters.GroupName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserGroupDataProvider. Add. UserGroup[GroupName: '{userGroupParameters.GroupName}'] added. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -135,43 +140,23 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult Update(UserGroupParameters userGroupParameters)
         {
-            Logger.Log.Debug("UserGroupDataProvider. Update");
+            Logger.Log.Debug("UserGroupDataProvider. Update. Enter");
 
             if (userGroupParameters == null)
                 throw new ArgumentNullException(nameof(userGroupParameters));
 
-            if ((userGroupParameters.UserGroupID == null) || (userGroupParameters.UserGroupID == Guid.Empty))
-                throw new ArgumentException("Update. User Group ID cannot be null or empty!");
+            if (userGroupParameters.UserGroupID == Guid.Empty)
+                throw new ArgumentException("Update. User Group ID cannot be empty.", nameof(userGroupParameters));
 
-            try
-            {
-                var userGroupSqlParameters = SqlParameterTools.CreateSqlParameters<UserGroupParameters>(userGroupParameters, OperationKeyTypes.Update);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Update);
-                var parameters = new SqlParameter[userGroupSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userGroupSqlParameters, parameters, userGroupSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userGroupSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                _databaseManager.ExecuteNonQueryTransaction("PROC_UPDATEUSERGROUP", CommandType.StoredProcedure, parameters);
+            var parameters = BuildParameters(userGroupParameters, OperationKeyTypes.Update);
+            _databaseManager.ExecuteNonQueryTransaction("PROC_UPDATEUSERGROUP", CommandType.StoredProcedure, parameters);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
+            var result = ToQueryResult(parameters);
 
-                Logger.Log.InfoFormat("UserGroupDataProvider. Update. User Group[GroupName: '{0}'] successfully updated in the database",
-                    userGroupParameters.GroupName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserGroupDataProvider. Update. User Group[GroupName: '{userGroupParameters.GroupName}'] updated. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -181,68 +166,37 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult<UserGroup> Get(UserGroupParameters userGroupParameters)
         {
-            Logger.Log.Debug("UserGroupDataProvider. Get");
+            Logger.Log.Debug("UserGroupDataProvider. Get. Enter");
 
             if (userGroupParameters == null)
                 throw new ArgumentNullException(nameof(userGroupParameters));
 
-            if ((userGroupParameters.UserGroupID == null) || (userGroupParameters.UserGroupID == Guid.Empty))
-                throw new ArgumentException("Get. User Group ID cannot be null or empty!");
+            if (userGroupParameters.UserGroupID == Guid.Empty)
+                throw new ArgumentException("Get. User Group ID cannot be empty.", nameof(userGroupParameters));
 
-            try
-            {
-                var userGroupSqlParameters = SqlParameterTools.CreateSqlParameters<UserGroupParameters>(userGroupParameters, OperationKeyTypes.Get);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Get);
-                var parameters = new SqlParameter[userGroupSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userGroupSqlParameters, parameters, userGroupSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userGroupSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                var newUserGroup = _databaseManager.ExecuteTransaction<UserGroup>("PROC_GETUSERGROUP", CommandType.StoredProcedure, parameters, UserGroupPopulator);
+            var parameters = BuildParameters(userGroupParameters, OperationKeyTypes.Get);
+            var userGroup = _databaseManager.ExecuteTransaction<UserGroup>("PROC_GETUSERGROUP", CommandType.StoredProcedure, parameters, UserGroupPopulator);
+            var result = ToQueryResult(parameters, userGroup);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<UserGroup>(resultParamOut, errorMessageOut, newUserGroup);
-
-                Logger.Log.InfoFormat("UserGroupDataProvider. Get. User Group[GroupName: '{0}'] get operation is successful",
-                    userGroupParameters.GroupName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserGroupDataProvider. Get. User Group[GroupName: '{userGroupParameters.GroupName}'] retrieved. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
         /// Use for Populate a User Group object
         /// </summary>
-        /// <param name="reader">SqlDataReader object</param>
-        /// <returns></returns>
-        private UserGroup UserGroupPopulator(SqlDataReader reader)
+        private static UserGroup UserGroupPopulator(DbDataReader reader)
         {
-            Logger.Log.Debug("UserGroupDataProvider. UserGroupPopulator");
-
-            try
+            return new UserGroup
             {
-                var userGroup = new UserGroup();
-                userGroup.UserGroupID = reader.GetDataType<Guid>("USERGROUPID");
-                userGroup.GroupName = reader.GetDataType<string>("GROUPNAME");
-                userGroup.GroupNameTranslation = reader.GetDataType<string>("TEXT");
-                userGroup.GroupDescription = reader.GetDataType<string>("GROUPDESCRIPTION");
-                userGroup.Blocked = reader.GetDataType<bool>("BLOCKED");
-                return userGroup;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+                UserGroupID = reader.GetDataType<Guid>("USERGROUPID"),
+                GroupName = reader.GetDataType<string>("GROUPNAME"),
+                GroupNameTranslation = reader.GetDataType<string>("TEXT"),
+                GroupDescription = reader.GetDataType<string>("GROUPDESCRIPTION"),
+                Blocked = reader.GetDataType<bool>("BLOCKED")
+            };
         }
 
         /// <summary>
@@ -252,36 +206,19 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult<List<UserGroup>> GetList(UserGroupParameters userGroupParameters)
         {
-            Logger.Log.Debug("UserGroupDataProvider. GetList");
+            Logger.Log.Debug("UserGroupDataProvider. GetList. Enter");
 
-            try
-            {
-                var userGroupSqlParameters = SqlParameterTools.CreateSqlParameters<UserGroupParameters>(userGroupParameters, OperationKeyTypes.GetList);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.GetList);
-                var parameters = new SqlParameter[userGroupSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userGroupSqlParameters, parameters, userGroupSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userGroupSqlParameters.Length, resultSqlParameters.Length);
+            if (userGroupParameters == null)
+                throw new ArgumentNullException(nameof(userGroupParameters));
 
-                var userGroupList = _databaseManager.ExecuteListTransaction<UserGroup>("PROC_GETUSERGROUPLIST", CommandType.StoredProcedure, parameters, UserGroupPopulator);
+            ThrowIfDisposed();
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<List<UserGroup>>(resultParamOut, errorMessageOut, userGroupList);
+            var parameters = BuildParameters(userGroupParameters, OperationKeyTypes.GetList);
+            var userGroups = _databaseManager.ExecuteListTransaction<UserGroup>("PROC_GETUSERGROUPLIST", CommandType.StoredProcedure, parameters, UserGroupPopulator);
+            var result = ToQueryResult(parameters, userGroups);
 
-                Logger.Log.InfoFormat("UserGroupDataProvider. GetList. Get List with User Groups operation is successful");
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserGroupDataProvider. GetList. Retrieved {userGroups?.Count ?? 0} user groups. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -291,43 +228,23 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult Delete(UserGroupParameters userGroupParameters)
         {
-            Logger.Log.Debug("UserGroupDataProvider. Delete");
+            Logger.Log.Debug("UserGroupDataProvider. Delete. Enter");
 
             if (userGroupParameters == null)
                 throw new ArgumentNullException(nameof(userGroupParameters));
 
-            if ((userGroupParameters.UserGroupID == null) || (userGroupParameters.UserGroupID == Guid.Empty))
-                throw new ArgumentException("Delete. User Group ID cannot be null or empty!");
+            if (userGroupParameters.UserGroupID == Guid.Empty)
+                throw new ArgumentException("Delete. User Group ID cannot be empty.", nameof(userGroupParameters));
 
-            try
-            {
-                var userGroupSqlParameters = SqlParameterTools.CreateSqlParameters<UserGroupParameters>(userGroupParameters, OperationKeyTypes.Delete);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Delete);
-                var parameters = new SqlParameter[userGroupSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userGroupSqlParameters, parameters, userGroupSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userGroupSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                _databaseManager.ExecuteNonQueryTransaction("PROC_DELETEUSERGROUP", CommandType.StoredProcedure, parameters);
+            var parameters = BuildParameters(userGroupParameters, OperationKeyTypes.Delete);
+            _databaseManager.ExecuteNonQueryTransaction("PROC_DELETEUSERGROUP", CommandType.StoredProcedure, parameters);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
+            var result = ToQueryResult(parameters);
 
-                Logger.Log.InfoFormat("UserGroupDataProvider. Delete. The User Group[Login: '{0}'] Delete operation is successful",
-                    userGroupParameters.GroupName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserGroupDataProvider. Delete. User Group[GroupName: '{userGroupParameters.GroupName}'] deleted. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -337,40 +254,25 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult<List<UserGroup>> Search(UserGroupParameters userGroupParameters)
         {
-            Logger.Log.Debug("UserGroupDataProvider. Search");
+            Logger.Log.Debug("UserGroupDataProvider. Search. Enter");
 
             if (userGroupParameters == null)
                 throw new ArgumentNullException(nameof(userGroupParameters));
 
-            try
-            {
-                var userGroupSqlParameters = SqlParameterTools.CreateSqlParameters<UserGroupParameters>(userGroupParameters, OperationKeyTypes.Search);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Search);
-                var parameters = new SqlParameter[userGroupSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userGroupSqlParameters, parameters, userGroupSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userGroupSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                var userGroupList = _databaseManager.ExecuteListTransaction<UserGroup>("PROC_SEARCHUSERGROUPS", CommandType.StoredProcedure, parameters, UserGroupPopulator);
+            var parameters = BuildParameters(userGroupParameters, OperationKeyTypes.Search);
+            var userGroups = _databaseManager.ExecuteListTransaction<UserGroup>("PROC_SEARCHUSERGROUPS", CommandType.StoredProcedure, parameters, UserGroupPopulator);
+            var result = ToQueryResult(parameters, userGroups);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<List<UserGroup>>(resultParamOut, errorMessageOut, userGroupList);
+            Logger.Log.Info($"UserGroupDataProvider. Search. Found {userGroups?.Count ?? 0} user groups. Result: {result.QueryResultType}");
+            return result;
+        }
 
-                Logger.Log.InfoFormat("UserGroupDataProvider. Search. The Search operation is successful",
-                    userGroupParameters.GroupName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+        private void ThrowIfDisposed()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(UserGroupDataProvider));
         }
 
         #endregion

@@ -6,6 +6,6 @@
 */
 
 BEGIN
-	SELECT 'WebSite DB Done!'
+	SELECT 'WebSite DB is Done!'
 END
 GO

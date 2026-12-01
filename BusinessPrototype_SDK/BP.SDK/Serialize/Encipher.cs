@@ -1,9 +1,9 @@
 ﻿using System;
-using System.IO;
-using System.Linq;
-using System.Runtime.Serialization.Formatters.Binary;
+using System.Security.Cryptography;
+using System.Text.Json;
 
 using BP.SDK.Interfaces.Serialize;
+using BP.SDK.Log;
 
 namespace BP.SDK.Serialize
 {
@@ -11,13 +11,14 @@ namespace BP.SDK.Serialize
     /// Presents Encipher Functionality
     /// 
     /// 2017/07/13 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class Encipher : IEncipher
     {
         #region Variables
 
-        /// <summary>Encription Key</summary>
-        private byte[] _keyBytes;
+        /// <summary>Encryption Key</summary>
+        private readonly byte[] _keyBytes;
 
         #endregion
 
@@ -26,13 +27,14 @@ namespace BP.SDK.Serialize
         /// <summary>
         /// Constructor
         /// </summary>
-        /// <param name="keyBytes"></param>
+        /// <param name="keyBytes">Key material (must not be null or empty).</param>
         public Encipher(byte[] keyBytes)
         {
-            if ((keyBytes == null) || (keyBytes.Length < 1))
-                throw new ArgumentNullException("keyBytes", "Parameter \"keyBytes\" is null or empty");
+            if (keyBytes == null || keyBytes.Length < 1)
+                throw new ArgumentNullException(nameof(keyBytes), "Parameter \"keyBytes\" is null or empty");
 
-            _keyBytes = keyBytes;
+            // Copy to prevent external mutation of the key
+            _keyBytes = (byte[])keyBytes.Clone();
         }
 
         #endregion
@@ -43,26 +45,32 @@ namespace BP.SDK.Serialize
         /// Use for Encode object
         /// </summary>
         /// <param name="obj">Object for encode</param>
-        /// <returns>Hex-code string</returns>
+        /// <returns>Base64 encoded string, or <see cref="string.Empty"/> if <paramref name="obj"/> is null.</returns>
         public string Encode(object obj)
         {
             if (obj == null)
             {
-                // Log... Parameter \"obj\" is null
+                Logger.Log.Warn("Encipher. Encode. Parameter \"obj\" is null.");
                 return string.Empty;
             }
 
             try
             {
-                var nonEcriptedBytes = Serialize(obj);
-                var encriptedBytes = XOREncipher(nonEcriptedBytes);
-                var objString = ByteArrayToHexString(encriptedBytes);
+                var serialized = Serialize(obj);
+                if (serialized == null)
+                    return null;
 
-                return objString;
+                var encrypted = Encrypt(serialized);
+                return Convert.ToBase64String(encrypted);
+            }
+            catch (CryptographicException ex)
+            {
+                Logger.Log.Error("Encipher. Encode. Cryptographic error.", ex);
+                return null;
             }
             catch (Exception ex)
             {
-                // Log...
+                Logger.Log.Error("Encipher. Encode. Unexpected error.", ex);
                 return null;
             }
         }
@@ -70,65 +78,83 @@ namespace BP.SDK.Serialize
         /// <summary>
         /// Use for Decode object
         /// </summary>
-        /// <typeparam name="T">Object Type</typeparam>
-        /// <param name="hexString">Encoded Hex-code string</param>
-        /// <returns>Decoded T object</returns>
-        public object Decode(string hexString)
+        /// <param name="encodedString">Base64 encoded string.</param>
+        /// <returns>Decoded object (<see cref="JsonElement"/>), or <c>null</c> on failure.</returns>
+        public object Decode(string encodedString)
         {
-            if (string.IsNullOrEmpty(hexString))
+            if (string.IsNullOrEmpty(encodedString))
             {
-                // Log... Parameter \"hexString\" is null or empty
+                Logger.Log.Warn("Encipher. Decode. Parameter \"encodedString\" is null or empty.");
                 return null;
             }
 
             try
             {
-                var nonEncriptedBytes = HexStringToByteArray(hexString);
-                var encriptedBytes = XOREncipher(nonEncriptedBytes);
-                object obj = Deserialize(encriptedBytes);
-
-                return obj;
+                var encrypted = Convert.FromBase64String(encodedString);
+                var serialized = Decrypt(encrypted);
+                return Deserialize(serialized);
+            }
+            catch (FormatException ex)
+            {
+                Logger.Log.Error("Encipher. Decode. Invalid Base64 payload.", ex);
+                return null;
+            }
+            catch (CryptographicException ex)
+            {
+                Logger.Log.Error("Encipher. Decode. Cryptographic error.", ex);
+                return null;
+            }
+            catch (JsonException ex)
+            {
+                Logger.Log.Error("Encipher. Decode. JSON deserialization failed.", ex);
+                return null;
             }
             catch (Exception ex)
             {
-                // Log...
+                Logger.Log.Error("Encipher. Decode. Unexpected error.", ex);
                 return null;
             }
         }
 
         /// <summary>
-        /// Use for Encipher bytes array
+        /// Use for Decode object into a concrete type.
         /// </summary>
-        /// <param name="data">Data bytes array</param>
-        /// <returns></returns>
-        private byte[] XOREncipher(byte[] data)
+        /// <typeparam name="T">Target type.</typeparam>
+        /// <param name="encodedString">Base64 encoded string.</param>
+        /// <returns>Decoded <typeparamref name="T"/> object, or <c>default</c> on failure.</returns>
+        public T Decode<T>(string encodedString)
         {
-            if (data == null)
+            if (string.IsNullOrEmpty(encodedString))
             {
-                // Log... Parameter \"data\" is null
-                return null;
+                Logger.Log.Warn("Encipher. Decode<T>. Parameter \"encodedString\" is null or empty.");
+                return default(T);
             }
 
             try
             {
-                int processedByteOfPass = 0;
-                var bytesArray = new byte[data.Length];
-
-                for (int i = 0; i < data.Length; i++)
-                {
-                    bytesArray[i] = (byte)(data[i] ^ _keyBytes[processedByteOfPass]);
-
-                    processedByteOfPass++;
-                    if (processedByteOfPass >= _keyBytes.Length)
-                        processedByteOfPass = 0;
-                }
-
-                return bytesArray;
+                var encrypted = Convert.FromBase64String(encodedString);
+                var serialized = Decrypt(encrypted);
+                return Deserialize<T>(serialized);
+            }
+            catch (FormatException ex)
+            {
+                Logger.Log.Error("Encipher. Decode<T>. Invalid Base64 payload.", ex);
+                return default(T);
+            }
+            catch (CryptographicException ex)
+            {
+                Logger.Log.Error("Encipher. Decode<T>. Cryptographic error.", ex);
+                return default(T);
+            }
+            catch (JsonException ex)
+            {
+                Logger.Log.Error("Encipher. Decode<T>. JSON deserialization failed.", ex);
+                return default(T);
             }
             catch (Exception ex)
             {
-                // Log...
-                return null;
+                Logger.Log.Error("Encipher. Decode<T>. Unexpected error.", ex);
+                return default(T);
             }
         }
 
@@ -136,111 +162,218 @@ namespace BP.SDK.Serialize
         /// Use for convert Hex-code string to Bytes Array
         /// </summary>
         /// <param name="hex">Hex-code string</param>
-        /// <returns>Converted bytes array</returns>
+        /// <returns>Converted bytes array, or <c>null</c> on invalid input.</returns>
         public byte[] HexStringToByteArray(string hex)
         {
             if (string.IsNullOrEmpty(hex))
             {
-                // Log... Parameter \"hex\" is null or empty
+                Logger.Log.Warn("Encipher. HexStringToByteArray. Parameter \"hex\" is null or empty.");
                 return null;
             }
 
-            try
+            if ((hex.Length & 1) != 0)
             {
-                return Enumerable.Range(0, hex.Length / 2)
-                    .Select(x => Convert.ToByte(hex.Substring(x * 2, 2), 16))
-                    .ToArray();
-            }
-            catch (Exception ex)
-            {
-                // Log...
+                Logger.Log.Error("Encipher. HexStringToByteArray. Hex string has an odd length.");
                 return null;
             }
+
+            var result = new byte[hex.Length / 2];
+            for (int i = 0; i < result.Length; i++)
+            {
+                int hi = HexValue(hex[i * 2]);
+                int lo = HexValue(hex[i * 2 + 1]);
+                if (hi < 0 || lo < 0)
+                {
+                    Logger.Log.Error("Encipher. HexStringToByteArray. Invalid hex character.");
+                    return null;
+                }
+
+                result[i] = (byte)((hi << 4) | lo);
+            }
+
+            return result;
         }
 
         /// <summary>
         /// Use for convert Bytes Array to Hex-code string
         /// </summary>
         /// <param name="bytesArray">Bytes array</param>
-        /// <returns>Converted Hex-code string</returns>
+        /// <returns>Converted Hex-code string, or <see cref="string.Empty"/> if <paramref name="bytesArray"/> is null.</returns>
         public string ByteArrayToHexString(byte[] bytesArray)
         {
             if (bytesArray == null)
             {
-                // Log... Parameter \"bytesArray\" is null
+                Logger.Log.Warn("Encipher. ByteArrayToHexString. Parameter \"bytesArray\" is null.");
                 return string.Empty;
             }
 
-            try
+            const string hexDigits = "0123456789ABCDEF";
+            var chars = new char[bytesArray.Length * 2];
+
+            for (int i = 0; i < bytesArray.Length; i++)
             {
-                var hexCodeString = new string(bytesArray.SelectMany(
-                    x => x.ToString("X2").ToCharArray()).ToArray());
-                return hexCodeString;
+                chars[i * 2] = hexDigits[bytesArray[i] >> 4];
+                chars[i * 2 + 1] = hexDigits[bytesArray[i] & 0x0F];
             }
-            catch (Exception ex)
-            {
-                // Log...
-                return null;
-            }
+
+            return new string(chars);
         }
 
         /// <summary>
-        /// Use for serialize object to bytes array
+        /// Use for serialize object to bytes array (UTF8 JSON).
         /// </summary>
-        /// <typeparam name="T">Type of object</typeparam>
-        /// <param name="t">object</param>
-        /// <returns>Serialized bytes array</returns>
+        /// <param name="t">Object.</param>
+        /// <returns>Serialized bytes array, or <c>null</c> on failure.</returns>
         public byte[] Serialize<T>(T t)
         {
             if (t == null)
             {
-                // Log... Parameter \"t\" is null
+                Logger.Log.Warn("Encipher. Serialize. Parameter \"t\" is null.");
                 return null;
             }
 
             try
             {
-                using (var stream = new MemoryStream())
-                {
-                    var formatter = new BinaryFormatter();
-                    formatter.Serialize(stream, t);
-                    return stream.ToArray();
-                }
+                return JsonSerializer.SerializeToUtf8Bytes(t);
+            }
+            catch (NotSupportedException ex)
+            {
+                Logger.Log.Error("Encipher. Serialize. Type is not supported by JSON serializer.", ex);
+                return null;
+            }
+            catch (JsonException ex)
+            {
+                Logger.Log.Error("Encipher. Serialize. JSON serialization failed.", ex);
+                return null;
             }
             catch (Exception ex)
             {
-                // Log...
+                Logger.Log.Error("Encipher. Serialize. Unexpected error.", ex);
                 return null;
             }
         }
 
         /// <summary>
-        /// Use for Deserialize object from bytes array
+        /// Use for Deserialize object from bytes array (UTF8 JSON).
         /// </summary>
-        /// <typeparam name="T">Type of object</typeparam>
-        /// <param name="input">Bytes array</param>
-        /// <returns>Deserialized object</returns>
+        /// <param name="bytesArray">Bytes array.</param>
+        /// <returns>Deserialized object (<see cref="JsonElement"/>), or <c>null</c> on failure.</returns>
         public object Deserialize(byte[] bytesArray)
         {
-            if (bytesArray == null)
+            if (bytesArray == null || bytesArray.Length == 0)
             {
-                // Log... Parameter \"bytesArray\" is null
+                Logger.Log.Warn("Encipher. Deserialize. Parameter \"bytesArray\" is null or empty.");
                 return null;
             }
 
             try
             {
-                using (var stream = new MemoryStream(bytesArray))
-                {
-                    var formatter = new BinaryFormatter();
-                    return formatter.Deserialize(stream);
-                }
+                var reader = new Utf8JsonReader(new ReadOnlySpan<byte>(bytesArray));
+                return JsonSerializer.Deserialize<object>(ref reader);
             }
-            catch (Exception ex)
+            catch (JsonException ex)
             {
-                // Log...
+                Logger.Log.Error("Encipher. Deserialize. JSON deserialization failed.", ex);
                 return null;
             }
+            catch (NotSupportedException ex)
+            {
+                Logger.Log.Error("Encipher. Deserialize. Type is not supported by JSON serializer.", ex);
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// Use for Deserialize object from bytes array into a concrete type.
+        /// </summary>
+        /// <typeparam name="T">Target type.</typeparam>
+        /// <param name="bytesArray">Bytes array.</param>
+        /// <returns>Deserialized <typeparamref name="T"/> object, or <c>default</c> on failure.</returns>
+        public T Deserialize<T>(byte[] bytesArray)
+        {
+            if (bytesArray == null || bytesArray.Length == 0)
+            {
+                Logger.Log.Warn("Encipher. Deserialize<T>. Parameter \"bytesArray\" is null or empty.");
+                return default(T);
+            }
+
+            try
+            {
+                var reader = new Utf8JsonReader(new ReadOnlySpan<byte>(bytesArray));
+                return JsonSerializer.Deserialize<T>(ref reader);
+            }
+            catch (JsonException ex)
+            {
+                Logger.Log.Error("Encipher. Deserialize<T>. JSON deserialization failed.", ex);
+                return default(T);
+            }
+            catch (NotSupportedException ex)
+            {
+                Logger.Log.Error("Encipher. Deserialize<T>. Type is not supported by JSON serializer.", ex);
+                return default(T);
+            }
+        }
+
+        #endregion
+
+        #region AES helpers
+
+        private byte[] Encrypt(byte[] plaintext)
+        {
+            using (var aes = Aes.Create())
+            {
+                aes.Key = DeriveKey();
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.PKCS7;
+                aes.GenerateIV();
+
+                using (var encryptor = aes.CreateEncryptor())
+                {
+                    var ciphertext = encryptor.TransformFinalBlock(plaintext, 0, plaintext.Length);
+                    var result = new byte[aes.IV.Length + ciphertext.Length];
+                    Buffer.BlockCopy(aes.IV, 0, result, 0, aes.IV.Length);
+                    Buffer.BlockCopy(ciphertext, 0, result, aes.IV.Length, ciphertext.Length);
+                    return result;
+                }
+            }
+        }
+
+        private byte[] Decrypt(byte[] ivAndCiphertext)
+        {
+            using (var aes = Aes.Create())
+            {
+                aes.Key = DeriveKey();
+                aes.Mode = CipherMode.CBC;
+                aes.Padding = PaddingMode.PKCS7;
+
+                int ivLength = aes.BlockSize / 8;
+                if (ivAndCiphertext.Length < ivLength)
+                    throw new CryptographicException("Payload is too short to contain an IV.");
+
+                var iv = new byte[ivLength];
+                Buffer.BlockCopy(ivAndCiphertext, 0, iv, 0, ivLength);
+                aes.IV = iv;
+
+                using (var decryptor = aes.CreateDecryptor())
+                {
+                    return decryptor.TransformFinalBlock(
+                        ivAndCiphertext, ivLength, ivAndCiphertext.Length - ivLength);
+                }
+            }
+        }
+
+        private byte[] DeriveKey()
+        {
+            using (var sha = SHA256.Create())
+                return sha.ComputeHash(_keyBytes);
+        }
+
+        private static int HexValue(char c)
+        {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            return -1;
         }
 
         #endregion

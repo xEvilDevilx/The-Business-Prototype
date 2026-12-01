@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Data.SqlClient;
+using System.Data.Common;
 
 using BP.Database;
 using BP.Database.Interfaces;
@@ -19,17 +19,15 @@ namespace BP.DataLayer.DataProviders
     /// Implements functionality for common database queries
     /// 
     /// 2018/11/18 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class DataProviderManager : IDataProviderManager
     {
         #region Variables
 
-        /// <summary>Flag for IDisposable pattern</summary>
-        private bool _disposed = false;
-        /// <summary>Connection String</summary>
-        private string _connectionString;
-        /// <summary>Database Manager</summary>
-        private IDatabaseManager _databaseManager;
+        private bool _disposed;
+        private readonly string _connectionString;
+        private readonly IDatabaseManager _databaseManager;
 
         #endregion
 
@@ -41,10 +39,15 @@ namespace BP.DataLayer.DataProviders
         /// <param name="connectionSettings">Connection Settings object</param>
         public DataProviderManager(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("DataProviderManager. Ctr");
+            Logger.Log.Debug("DataProviderManager. Ctr. Enter");
+
+            if (connectionSettings == null)
+                throw new ArgumentNullException(nameof(connectionSettings));
 
             _connectionString = connectionSettings.ConnectionString;
             _databaseManager = new DatabaseManager(_connectionString);
+
+            Logger.Log.Debug("DataProviderManager. Ctr. Exit");
         }
 
         #endregion
@@ -58,10 +61,12 @@ namespace BP.DataLayer.DataProviders
         /// </summary>
         public void Dispose()
         {
-            Logger.Log.Debug("DataProviderManager. Dispose");
+            Logger.Log.Debug("DataProviderManager. Dispose. Enter");
 
             Dispose(true);
             GC.SuppressFinalize(this);
+
+            Logger.Log.Debug("DataProviderManager. Dispose. Exit");
         }
 
         /// <summary>
@@ -70,155 +75,117 @@ namespace BP.DataLayer.DataProviders
         /// <param name="disposing">Flag shows is need dispose or not need</param>
         protected virtual void Dispose(bool disposing)
         {
-            Logger.Log.Debug("DataProviderManager. Dispose");
+            if (_disposed)
+                return;
 
-            if (!_disposed)
-            {
-                if (disposing)
-                    _databaseManager.Dispose();
+            if (disposing)
+                _databaseManager?.Dispose();
 
-                _disposed = true;
-            }
+            _disposed = true;
         }
 
         #endregion
 
-        public DatabaseQueryResult ExecuteNoneQuerySP<TObject, TPropertiesEnum>(string storedProcName,
-            TObject tObj, TPropertiesEnum tPropertiesEnumType)
+        private void ValidateArguments<TObject, TPropertiesEnum>(string storedProcName, TObject tObj)
         {
-            Logger.Log.Debug("DataProviderManager. ExecuteNoneQuerySP");
-
             if (string.IsNullOrEmpty(storedProcName))
-                throw new ArgumentNullException(storedProcName);
+                throw new ArgumentException("Stored procedure name is empty.", nameof(storedProcName));
 
             if (tObj == null)
                 throw new ArgumentNullException(nameof(tObj));
 
             if (!typeof(TPropertiesEnum).IsEnum)
-                throw new ArgumentException("TPropertiesEnum must be an enumerated type");
-
-            try
-            {
-                var sqlParameters = SqlParameterTools.CreateSqlParameters(tObj, tPropertiesEnumType);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Update);
-                var parameters = new SqlParameter[sqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(sqlParameters, parameters, sqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, sqlParameters.Length, resultSqlParameters.Length);
-                
-                _databaseManager.ExecuteNonQueryTransaction(storedProcName, CommandType.StoredProcedure, parameters);
-
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
-
-                Logger.Log.InfoFormat("DataProviderManager. ExecuteNoneQuerySP. Execute Non Query operation success. Stored Proc name: '{0}'", storedProcName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+                throw new ArgumentException("TPropertiesEnum must be an enumerated type.", nameof(TPropertiesEnum));
         }
 
-        public DatabaseQueryResult<object> ExecuteScalarSP<TObject, TPropertiesEnum>(string storedProcName,
-            TObject tObj, TPropertiesEnum tPropertiesEnumType)
+        private DbParameter[] BuildParameters<TObject, TPropertiesEnum>(TObject tObj, TPropertiesEnum tPropertiesEnumType)
         {
-            Logger.Log.Debug("DataProviderManager. ExecuteSP");
-
-            if (string.IsNullOrEmpty(storedProcName))
-                throw new ArgumentNullException(storedProcName);
-
-            if (tObj == null)
-                throw new ArgumentNullException(nameof(tObj));
-
-            if (!typeof(TPropertiesEnum).IsEnum)
-                throw new ArgumentException("TPropertiesEnum must be an enumerated type");
-
-            try
-            {
-                var sqlParameters = SqlParameterTools.CreateSqlParameters(tObj, tPropertiesEnumType);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Update);
-                var parameters = new SqlParameter[sqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(sqlParameters, parameters, sqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, sqlParameters.Length, resultSqlParameters.Length);
-
-                object resultObj = _databaseManager.ExecuteScalarTransaction(storedProcName, CommandType.StoredProcedure, parameters);
-
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<object>(resultParamOut, errorMessageOut, resultObj);
-
-                Logger.Log.InfoFormat("DataProviderManager. ExecuteScalarSP. Execute operation success. Stored Proc name: '{0}'", storedProcName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            var input = SqlParameterTools.CreateSqlParameters(tObj, tPropertiesEnumType);
+            var output = SqlParameterTools.CreateSqlParameters(new StoredProcedureResult { Result = 0, ErrorNumber = 0, ErrorMessage = string.Empty }, OperationKeyTypes.Update);
+            var result = new DbParameter[input.Length + output.Length];
+            Array.Copy(input, result, input.Length);
+            Array.Copy(output, 0, result, input.Length, output.Length);
+            return result;
         }
 
-        public DatabaseQueryResult<TReturn> ExecuteSP<TReturn, TObject, TPropertiesEnum>(string storedProcName,
-            TObject tObj, TPropertiesEnum tPropertiesEnumType)
+        private DatabaseQueryResult ToQueryResult(DbParameter[] parameters)
         {
-            Logger.Log.Debug("DataProviderManager. ExecuteSP");
-
-            if (string.IsNullOrEmpty(storedProcName))
-                throw new ArgumentNullException(storedProcName);
-
-            if (tObj == null)
-                throw new ArgumentNullException(nameof(tObj));
-
-            if (!typeof(TPropertiesEnum).IsEnum)
-                throw new ArgumentException("TPropertiesEnum must be an enumerated type");
-
-            try
-            {
-                var sqlParameters = SqlParameterTools.CreateSqlParameters(tObj, tPropertiesEnumType);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Update);
-                var parameters = new SqlParameter[sqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(sqlParameters, parameters, sqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, sqlParameters.Length, resultSqlParameters.Length);
-
-                TReturn resultObj = default(TReturn);// _databaseManager.ExecuteTransaction<TReturn>(storedProcName, CommandType.StoredProcedure, parameters);
-
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<TReturn>(resultParamOut, errorMessageOut, resultObj);
-
-                Logger.Log.InfoFormat("DataProviderManager. ExecuteSP. Execute operation success. Stored Proc name: '{0}'", storedProcName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            var spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
+            return new DatabaseQueryResult((DatabaseQueryResultTypes)spResult.Result, spResult.ErrorMessage as string ?? string.Empty);
         }
 
-        public DatabaseQueryResult<List<TReturn>> ExecuteListSP<TReturn, TObject, TPropertiesEnum>(string storedProcName,
-            TObject tObj, TPropertiesEnum tPropertiesEnumType)
+        private DatabaseQueryResult<T> ToQueryResult<T>(DbParameter[] parameters, T value)
         {
-            return null;
+            var spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
+            return new DatabaseQueryResult<T>((DatabaseQueryResultTypes)spResult.Result, spResult.ErrorMessage as string ?? string.Empty, value);
+        }
+
+        public DatabaseQueryResult ExecuteNoneQuerySP<TObject, TPropertiesEnum>(string storedProcName, TObject tObj, TPropertiesEnum tPropertiesEnumType)
+        {
+            Logger.Log.Debug("DataProviderManager. ExecuteNoneQuerySP. Enter");
+
+            ValidateArguments<TObject, TPropertiesEnum>(storedProcName, tObj);
+            ThrowIfDisposed();
+
+            var parameters = BuildParameters(tObj, tPropertiesEnumType);
+            _databaseManager.ExecuteNonQueryTransaction(storedProcName, CommandType.StoredProcedure, parameters);
+
+            var result = ToQueryResult(parameters);
+
+            Logger.Log.Info($"DataProviderManager. ExecuteNoneQuerySP. Stored Proc: '{storedProcName}'. Result: {result.QueryResultType}");
+            return result;
+        }
+
+        public DatabaseQueryResult<object> ExecuteScalarSP<TObject, TPropertiesEnum>(string storedProcName, TObject tObj, TPropertiesEnum tPropertiesEnumType)
+        {
+            Logger.Log.Debug("DataProviderManager. ExecuteScalarSP. Enter");
+
+            ValidateArguments<TObject, TPropertiesEnum>(storedProcName, tObj);
+            ThrowIfDisposed();
+
+            var parameters = BuildParameters(tObj, tPropertiesEnumType);
+            var resultObj = _databaseManager.ExecuteScalarTransaction(storedProcName, CommandType.StoredProcedure, parameters);
+            var result = ToQueryResult(parameters, resultObj);
+
+            Logger.Log.Info($"DataProviderManager. ExecuteScalarSP. Stored Proc: '{storedProcName}'. Result: {result.QueryResultType}");
+            return result;
+        }
+
+        public DatabaseQueryResult<TReturn> ExecuteSP<TReturn, TObject, TPropertiesEnum>(string storedProcName, TObject tObj, TPropertiesEnum tPropertiesEnumType)
+        {
+            Logger.Log.Debug("DataProviderManager. ExecuteSP. Enter");
+
+            ValidateArguments<TObject, TPropertiesEnum>(storedProcName, tObj);
+            ThrowIfDisposed();
+
+            var parameters = BuildParameters(tObj, tPropertiesEnumType);
+
+            // TODO: restore execution once the populator is provided by the caller.
+            // TReturn resultObj = _databaseManager.ExecuteTransaction<TReturn>(
+            //     storedProcName, CommandType.StoredProcedure, parameters, populator);
+
+            var resultObj = default(TReturn);
+            var result = ToQueryResult(parameters, resultObj);
+
+            Logger.Log.Info($"DataProviderManager. ExecuteSP. Stored Proc: '{storedProcName}'. Result: {result.QueryResultType}");
+            return result;
+        }
+
+        public DatabaseQueryResult<List<TReturn>> ExecuteListSP<TReturn, TObject, TPropertiesEnum>(string storedProcName, TObject tObj, TPropertiesEnum tPropertiesEnumType)
+        {
+            Logger.Log.Debug("DataProviderManager. ExecuteListSP. Enter");
+
+            ValidateArguments<TObject, TPropertiesEnum>(storedProcName, tObj);
+            ThrowIfDisposed();
+
+            // TODO: implement once the populator is provided by the caller
+            throw new NotImplementedException($"ExecuteListSP is not implemented. Stored Proc: '{storedProcName}'.");
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(DataProviderManager));
         }
 
         #endregion

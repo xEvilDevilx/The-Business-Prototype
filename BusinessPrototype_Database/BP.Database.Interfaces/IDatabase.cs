@@ -1,6 +1,7 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Data;
-using System.Data.SqlClient;
+using System.Data.Common;
 
 using BP.Database.Base.Delegates;
 using BP.Database.Base.Enums;
@@ -10,9 +11,10 @@ namespace BP.Database.Interfaces
     /// <summary>
     /// Presents Database operations functionality interface
     /// 
-    /// 2018/02/01- Created, VTyagunov
+    /// 2018/02/01 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
-    public interface IDatabase
+    public interface IDatabase : IDisposable
     {
         /// <summary>Database State Type object</summary>
         DBStateTypes DBState { get; }
@@ -74,7 +76,7 @@ namespace BP.Database.Interfaces
         /// <param name="sql">Sql query</param>
         /// <param name="cmdType">Sql command type</param>
         /// <param name="parameters">Sql Parameters</param>
-        int ExecuteNonQuery(string sql, CommandType cmdType, SqlParameter[] parameters);
+        int ExecuteNonQuery(string sql, CommandType cmdType, DbParameter[] parameters);
 
         /// <summary>
         /// Use for Execute Scalar sql
@@ -82,7 +84,7 @@ namespace BP.Database.Interfaces
         /// <param name="sql">Sql query</param>
         /// <param name="cmdType">Sql command type</param>
         /// <param name="parameters">Sql Parameters</param>
-        object ExecuteScalar(string sql, CommandType cmdType, SqlParameter[] parameters);
+        object ExecuteScalar(string sql, CommandType cmdType, DbParameter[] parameters);
 
         /// <summary>
         /// Use for Execute sql query
@@ -93,7 +95,7 @@ namespace BP.Database.Interfaces
         /// <param name="parameters">Sql Parameters</param>
         /// <param name="populator">Populator method link</param>
         /// <returns>T type object</returns>
-        T Execute<T>(string sql, CommandType cmdType, SqlParameter[] parameters, Populator<T> populator);
+        T Execute<T>(string sql, CommandType cmdType, DbParameter[] parameters, Populator<T> populator);
 
         /// <summary>
         /// Use for Execute sql query to List
@@ -104,7 +106,7 @@ namespace BP.Database.Interfaces
         /// <param name="parameters">Sql Parameters</param>
         /// <param name="populator">Populator method link</param>
         /// <returns>T type object</returns>
-        List<T> ExecuteList<T>(string sql, CommandType cmdType, SqlParameter[] parameters,
+        List<T> ExecuteList<T>(string sql, CommandType cmdType, DbParameter[] parameters,
             Populator<T> populator) where T : new();
     }
 }

@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Data.SqlClient;
+using System.Data.Common;
 
 using BP.Database;
 using BP.Database.Interfaces;
@@ -21,17 +21,15 @@ namespace BP.DataLayer.DataProviders.Users
     /// Implements the User Right Data Provider functionality
     /// 
     /// 2018/11/13 - Created, IMasenko
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class UserRightDataProvider : IDataProvider<Right, RightParameters>
     {
         #region Variables
 
-        /// <summary>Flag for IDisposable pattern</summary>
-        private bool _disposed = false;
-        /// <summary>Connection String</summary>
-        private string _connectionString;
-        /// <summary>Database Manager</summary>
-        private IDatabaseManager _databaseManager;
+        private bool _disposed;
+        private readonly string _connectionString;
+        private readonly IDatabaseManager _databaseManager;
 
         #endregion
 
@@ -43,10 +41,15 @@ namespace BP.DataLayer.DataProviders.Users
         /// <param name="connectionSettings">Connection Settings object</param>
         public UserRightDataProvider(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("UserRightDataProvider. Ctr");
+            Logger.Log.Debug("UserRightDataProvider. Ctr. Enter");
+
+            if (connectionSettings == null)
+                throw new ArgumentNullException(nameof(connectionSettings));
 
             _connectionString = connectionSettings.ConnectionString;
             _databaseManager = new DatabaseManager(_connectionString);
+
+            Logger.Log.Debug("UserRightDataProvider. Ctr. Exit");
         }
 
         #endregion
@@ -60,10 +63,12 @@ namespace BP.DataLayer.DataProviders.Users
         /// </summary>
         public void Dispose()
         {
-            Logger.Log.Debug("UserRightDataProvider. Dispose");
+            Logger.Log.Debug("UserRightDataProvider. Dispose. Enter");
 
             Dispose(true);
             GC.SuppressFinalize(this);
+
+            Logger.Log.Debug("UserRightDataProvider. Dispose. Exit");
         }
 
         /// <summary>
@@ -72,18 +77,38 @@ namespace BP.DataLayer.DataProviders.Users
         /// <param name="disposing">Flag shows is need dispose or not need</param>
         protected virtual void Dispose(bool disposing)
         {
-            Logger.Log.Debug("UserRightDataProvider. Dispose");
+            if (_disposed)
+                return;
 
-            if (!_disposed)
-            {
-                if (disposing)
-                    _databaseManager.Dispose();
+            if (disposing)
+                _databaseManager?.Dispose();
 
-                _disposed = true;
-            }
+            _disposed = true;
         }
 
         #endregion
+
+        private DbParameter[] BuildParameters<TParams>(TParams parameters, OperationKeyTypes operation)
+        {
+            var input = SqlParameterTools.CreateSqlParameters(parameters, operation);
+            var output = SqlParameterTools.CreateSqlParameters(new StoredProcedureResult { Result = 0, ErrorNumber = 0, ErrorMessage = string.Empty }, operation);
+            var result = new DbParameter[input.Length + output.Length];
+            Array.Copy(input, result, input.Length);
+            Array.Copy(output, 0, result, input.Length, output.Length);
+            return result;
+        }
+
+        private DatabaseQueryResult ToQueryResult(DbParameter[] parameters)
+        {
+            var spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
+            return new DatabaseQueryResult((DatabaseQueryResultTypes)spResult.Result, spResult.ErrorMessage as string ?? string.Empty);
+        }
+
+        private DatabaseQueryResult<T> ToQueryResult<T>(DbParameter[] parameters, T value)
+        {
+            var spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
+            return new DatabaseQueryResult<T>((DatabaseQueryResultTypes)spResult.Result, spResult.ErrorMessage as string ?? string.Empty, value);
+        }
 
         /// <summary>
         /// Use for Add User Right to the table
@@ -92,40 +117,20 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult Add(RightParameters userRightParameters)
         {
-            Logger.Log.Debug("UserRightDataProvider. Add");
+            Logger.Log.Debug("UserRightDataProvider. Add. Enter");
 
             if (userRightParameters == null)
                 throw new ArgumentNullException(nameof(userRightParameters));
 
-            try
-            {
-                var userRightSqlParameters = SqlParameterTools.CreateSqlParameters<RightParameters>(userRightParameters, OperationKeyTypes.Add);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Add);
-                var parameters = new SqlParameter[userRightSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userRightSqlParameters, parameters, userRightSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userRightSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                _databaseManager.ExecuteNonQueryTransaction("PROC_ADDNEWUSERRIGHT", CommandType.StoredProcedure, parameters);
+            var parameters = BuildParameters(userRightParameters, OperationKeyTypes.Add);
+            _databaseManager.ExecuteNonQueryTransaction("PROC_ADDNEWUSERRIGHT", CommandType.StoredProcedure, parameters);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
+            var result = ToQueryResult(parameters);
 
-                Logger.Log.InfoFormat("UserRightDataProvider. Add. UserRight[RightName: '{0}'] successfully added to the database",
-                    userRightParameters.RightName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserRightDataProvider. Add. UserRight[RightName: '{userRightParameters.RightName}'] added. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -135,43 +140,23 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult Update(RightParameters userRightParameters)
         {
-            Logger.Log.Debug("UserRightDataProvider. Update");
+            Logger.Log.Debug("UserRightDataProvider. Update. Enter");
 
             if (userRightParameters == null)
                 throw new ArgumentNullException(nameof(userRightParameters));
 
-            if ((userRightParameters.RightID == null) || (userRightParameters.RightID == Guid.Empty))
-                throw new ArgumentException("Update. User Right ID cannot be null or empty!");
+            if (userRightParameters.RightID == Guid.Empty)
+                throw new ArgumentException("Update. User Right ID cannot be empty.", nameof(userRightParameters));
 
-            try
-            {
-                var userRightSqlParameters = SqlParameterTools.CreateSqlParameters<RightParameters>(userRightParameters, OperationKeyTypes.Update);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Update);
-                var parameters = new SqlParameter[userRightSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userRightSqlParameters, parameters, userRightSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userRightSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                _databaseManager.ExecuteNonQueryTransaction("PROC_UPDATEUSERRIGHT", CommandType.StoredProcedure, parameters);
+            var parameters = BuildParameters(userRightParameters, OperationKeyTypes.Update);
+            _databaseManager.ExecuteNonQueryTransaction("PROC_UPDATEUSERRIGHT", CommandType.StoredProcedure, parameters);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
+            var result = ToQueryResult(parameters);
 
-                Logger.Log.InfoFormat("UserRightDataProvider. Update. User Right[RightName: '{0}'] successfully updated in the database",
-                    userRightParameters.RightName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserRightDataProvider. Update. User Right[RightName: '{userRightParameters.RightName}'] updated. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -181,66 +166,35 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult<Right> Get(RightParameters userRightParameters)
         {
-            Logger.Log.Debug("UserRightDataProvider. Get");
+            Logger.Log.Debug("UserRightDataProvider. Get. Enter");
 
             if (userRightParameters == null)
                 throw new ArgumentNullException(nameof(userRightParameters));
 
-            if ((userRightParameters.RightID == null) || (userRightParameters.RightID == Guid.Empty))
-                throw new ArgumentException("Get. User Right ID cannot be null or empty!");
+            if (userRightParameters.RightID == Guid.Empty)
+                throw new ArgumentException("Get. User Right ID cannot be empty.", nameof(userRightParameters));
 
-            try
-            {
-                var userRightSqlParameters = SqlParameterTools.CreateSqlParameters<RightParameters>(userRightParameters, OperationKeyTypes.Get);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Get);
-                var parameters = new SqlParameter[userRightSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userRightSqlParameters, parameters, userRightSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userRightSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                var newUserRight = _databaseManager.ExecuteTransaction<Right>("PROC_GETUSERRIGHT", CommandType.StoredProcedure, parameters, UserRightPopulator);
+            var parameters = BuildParameters(userRightParameters, OperationKeyTypes.Get);
+            var right = _databaseManager.ExecuteTransaction<Right>("PROC_GETUSERRIGHT", CommandType.StoredProcedure, parameters, UserRightPopulator);
+            var result = ToQueryResult(parameters, right);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<Right>(resultParamOut, errorMessageOut, newUserRight);
-
-                Logger.Log.InfoFormat("UserRightDataProvider. Get. User Right[RightName: '{0}'] get operation is successful",
-                    userRightParameters.RightName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserRightDataProvider. Get. User Right[RightName: '{userRightParameters.RightName}'] retrieved. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
         /// Use for Populate a User Right object
         /// </summary>
-        /// <param name="reader">SqlDataReader object</param>
-        /// <returns></returns>
-        private Right UserRightPopulator(SqlDataReader reader)
+        private static Right UserRightPopulator(DbDataReader reader)
         {
-            Logger.Log.Debug("UserRightDataProvider. UserRightPopulator");
-
-            try
+            return new Right
             {
-                var userRight = new Right();
-                userRight.RightID = reader.GetDataType<Guid>("USERRIGHTID");
-                userRight.RightName = reader.GetDataType<string>("RIGHTNAME");
-                userRight.RightNameTranslation = reader.GetDataType<string>("USERRIGHTLOCALIZEID");
-                return userRight;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+                RightID = reader.GetDataType<Guid>("USERRIGHTID"),
+                RightName = reader.GetDataType<string>("RIGHTNAME"),
+                RightNameTranslation = reader.GetDataType<string>("USERRIGHTLOCALIZEID")
+            };
         }
 
         /// <summary>
@@ -250,36 +204,19 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult<List<Right>> GetList(RightParameters userRightParameters)
         {
-            Logger.Log.Debug("UserRightDataProvider. GetList");
+            Logger.Log.Debug("UserRightDataProvider. GetList. Enter");
 
-            try
-            {
-                var userRightSqlParameters = SqlParameterTools.CreateSqlParameters<RightParameters>(userRightParameters, OperationKeyTypes.GetList);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.GetList);
-                var parameters = new SqlParameter[userRightSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userRightSqlParameters, parameters, userRightSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userRightSqlParameters.Length, resultSqlParameters.Length);
+            if (userRightParameters == null)
+                throw new ArgumentNullException(nameof(userRightParameters));
 
-                var userRightList = _databaseManager.ExecuteListTransaction<Right>("PROC_GETUSERRIGHTLIST", CommandType.StoredProcedure, parameters, UserRightPopulator);
+            ThrowIfDisposed();
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<List<Right>>(resultParamOut, errorMessageOut, userRightList);
+            var parameters = BuildParameters(userRightParameters, OperationKeyTypes.GetList);
+            var rights = _databaseManager.ExecuteListTransaction<Right>("PROC_GETUSERRIGHTLIST", CommandType.StoredProcedure, parameters, UserRightPopulator);
+            var result = ToQueryResult(parameters, rights);
 
-                Logger.Log.InfoFormat("UserRightDataProvider. GetList. Get List with User Rights operation is successful");
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserRightDataProvider. GetList. Retrieved {rights?.Count ?? 0} user rights. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -289,43 +226,23 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult Delete(RightParameters userRightParameters)
         {
-            Logger.Log.Debug("UserRightDataProvider. Delete");
+            Logger.Log.Debug("UserRightDataProvider. Delete. Enter");
 
             if (userRightParameters == null)
                 throw new ArgumentNullException(nameof(userRightParameters));
 
-            if ((userRightParameters.RightID == null) || (userRightParameters.RightID == Guid.Empty))
-                throw new ArgumentException("Delete. User Right ID cannot be null or empty!");
+            if (userRightParameters.RightID == Guid.Empty)
+                throw new ArgumentException("Delete. User Right ID cannot be empty.", nameof(userRightParameters));
 
-            try
-            {
-                var userRightSqlParameters = SqlParameterTools.CreateSqlParameters<RightParameters>(userRightParameters, OperationKeyTypes.Delete);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Delete);
-                var parameters = new SqlParameter[userRightSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userRightSqlParameters, parameters, userRightSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userRightSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                _databaseManager.ExecuteNonQueryTransaction("PROC_DELETEUSERRIGHT", CommandType.StoredProcedure, parameters);
+            var parameters = BuildParameters(userRightParameters, OperationKeyTypes.Delete);
+            _databaseManager.ExecuteNonQueryTransaction("PROC_DELETEUSERRIGHT", CommandType.StoredProcedure, parameters);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
+            var result = ToQueryResult(parameters);
 
-                Logger.Log.InfoFormat("UserRightDataProvider. Delete. The User Right[Login: '{0}'] Delete operation is successful",
-                    userRightParameters.RightName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserRightDataProvider. Delete. User Right[RightName: '{userRightParameters.RightName}'] deleted. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -335,40 +252,25 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult<List<Right>> Search(RightParameters userRightParameters)
         {
-            Logger.Log.Debug("UserRightDataProvider. Search");
+            Logger.Log.Debug("UserRightDataProvider. Search. Enter");
 
             if (userRightParameters == null)
                 throw new ArgumentNullException(nameof(userRightParameters));
 
-            try
-            {
-                var userRightSqlParameters = SqlParameterTools.CreateSqlParameters<RightParameters>(userRightParameters, OperationKeyTypes.Search);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Search);
-                var parameters = new SqlParameter[userRightSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userRightSqlParameters, parameters, userRightSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userRightSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                var userRightList = _databaseManager.ExecuteListTransaction<Right>("PROC_SEARCHUSERRIGHTS", CommandType.StoredProcedure, parameters, UserRightPopulator);
+            var parameters = BuildParameters(userRightParameters, OperationKeyTypes.Search);
+            var rights = _databaseManager.ExecuteListTransaction<Right>("PROC_SEARCHUSERRIGHTS", CommandType.StoredProcedure, parameters, UserRightPopulator);
+            var result = ToQueryResult(parameters, rights);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<List<Right>>(resultParamOut, errorMessageOut, userRightList);
+            Logger.Log.Info($"UserRightDataProvider. Search. Found {rights?.Count ?? 0} user rights. Result: {result.QueryResultType}");
+            return result;
+        }
 
-                Logger.Log.InfoFormat("UserRightDataProvider. Search. The Search operation is successful",
-                    userRightParameters.RightName);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+        private void ThrowIfDisposed()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(UserRightDataProvider));
         }
 
         #endregion

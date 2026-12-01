@@ -1,9 +1,9 @@
-﻿using System;
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.ServiceModel;
 using System.Threading.Tasks;
 
 using BP.DataLayer.BusinessObjects.Users;
+using BP.DataLayer.Databases.Base;
 using BP.DataLayer.Databases.Base.Enums;
 using BP.DataLayer.DataProviders;
 using BP.DataLayer.DataProviders.Users;
@@ -12,6 +12,7 @@ using BP.DataService.Base;
 using BP.DataService.Common;
 using BP.DataService.Plugins.Interfaces;
 using BP.SDK.Base.Enums;
+using BP.SDK.Log;
 
 namespace BP.DataService.Plugins.Users
 {
@@ -19,11 +20,32 @@ namespace BP.DataService.Plugins.Users
     /// Implements User Host Plugin functionality
     /// 
     /// 2018/10/01 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     [ServiceBehavior(ConcurrencyMode = ConcurrencyMode.Reentrant, IncludeExceptionDetailInFaults = true,
         InstanceContextMode = InstanceContextMode.Single)]
     public class UserContract : DataServiceHostPlugin<IUserPlugin>, IUserPlugin
     {
+        #region Helpers
+
+        private DataContractQueryResult ToResult(DatabaseQueryResult dbResult)
+        {
+            if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
+                return new DataContractQueryResult(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
+
+            return new DataContractQueryResult(ResultStateTypes.Success, (int)dbResult.QueryResultType);
+        }
+
+        private DataContractQueryResult<T> ToResult<T>(DatabaseQueryResult<T> dbResult)
+        {
+            if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
+                return new DataContractQueryResult<T>(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
+
+            return new DataContractQueryResult<T>(ResultStateTypes.Success, (int)dbResult.QueryResultType, string.Empty, dbResult.ResultObject);
+        }
+
+        #endregion
+
         #region Users
 
         /// <summary>
@@ -33,15 +55,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult> SaveUser(UserParameters userParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. SaveUser. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Add(userParameters);
-                DataContractQueryResult result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult(ResultStateTypes.Success, (int)dbResult.QueryResultType);
-                return result;
+                using (IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Add(userParameters));
+                }
             });
         }
 
@@ -52,15 +73,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult> UpdateUser(UserParameters userParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. UpdateUser. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Update(userParameters);
-                DataContractQueryResult result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult(ResultStateTypes.Success, (int)dbResult.QueryResultType);
-                return result;
+                using (IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Update(userParameters));
+                }
             });
         }
 
@@ -71,15 +91,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult<User>> GetUser(UserParameters userParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. GetUser. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Get(userParameters);
-                DataContractQueryResult<User> result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult<User>(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult<User>(ResultStateTypes.Success, (int)dbResult.QueryResultType, string.Empty, dbResult.ResultObject);
-                return result;
+                using (IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Get(userParameters));
+                }
             });
         }
 
@@ -89,15 +108,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult<List<User>>> GetUserList()
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. GetUserList. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.GetList(new UserParameters());
-                DataContractQueryResult<List<User>> result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult<List<User>>(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult<List<User>>(ResultStateTypes.Success, (int)dbResult.QueryResultType, string.Empty, dbResult.ResultObject);
-                return result;
+                using (IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.GetList(new UserParameters()));
+                }
             });
         }
 
@@ -108,15 +126,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult> DeleteUser(UserParameters userParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. DeleteUser. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Delete(userParameters);
-                DataContractQueryResult result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult(ResultStateTypes.Success, (int)dbResult.QueryResultType);
-                return result;
+                using (IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Delete(userParameters));
+                }
             });
         }
 
@@ -127,15 +144,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult<List<User>>> SearchUser(UserParameters userParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. SearchUser. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Search(userParameters);
-                DataContractQueryResult<List<User>> result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult<List<User>>(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult<List<User>>(ResultStateTypes.Success, (int)dbResult.QueryResultType, string.Empty, dbResult.ResultObject);
-                return result;
+                using (IDataProvider<User, UserParameters> dataprovider = new UserDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Search(userParameters));
+                }
             });
         }
 
@@ -150,15 +166,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult> SaveUserGroup(UserGroupParameters userGroupParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. SaveUserGroup. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Add(userGroupParameters);
-                DataContractQueryResult result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult(ResultStateTypes.Success, (int)dbResult.QueryResultType);
-                return result;
+                using (IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Add(userGroupParameters));
+                }
             });
         }
 
@@ -169,15 +184,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult> UpdateUserGroup(UserGroupParameters userGroupParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. UpdateUserGroup. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Update(userGroupParameters);
-                DataContractQueryResult result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult(ResultStateTypes.Success, (int)dbResult.QueryResultType);
-                return result;
+                using (IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Update(userGroupParameters));
+                }
             });
         }
 
@@ -188,15 +202,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult<UserGroup>> GetUserGroup(UserGroupParameters userGroupParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. GetUserGroup. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Get(userGroupParameters);
-                DataContractQueryResult<UserGroup> result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult<UserGroup>(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult<UserGroup>(ResultStateTypes.Success, (int)dbResult.QueryResultType, string.Empty, dbResult.ResultObject);
-                return result;
+                using (IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Get(userGroupParameters));
+                }
             });
         }
 
@@ -207,15 +220,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult<List<UserGroup>>> GetUserGroupList(UserGroupParameters userGroupParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. GetUserGroupList. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.GetList(userGroupParameters);
-                DataContractQueryResult<List<UserGroup>> result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult<List<UserGroup>>(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult<List<UserGroup>>(ResultStateTypes.Success, (int)dbResult.QueryResultType, string.Empty, dbResult.ResultObject);
-                return result;
+                using (IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.GetList(userGroupParameters));
+                }
             });
         }
 
@@ -226,15 +238,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult> DeleteUserGroup(UserGroupParameters userGroupParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. DeleteUserGroup. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Delete(userGroupParameters);
-                DataContractQueryResult result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult(ResultStateTypes.Success, (int)dbResult.QueryResultType);
-                return result;
+                using (IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Delete(userGroupParameters));
+                }
             });
         }
 
@@ -245,15 +256,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult<List<UserGroup>>> SearchUserGroup(UserGroupParameters userGroupParameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. SearchUserGroup. Enter");
+
+            return await Task.Run(() =>
             {
-                IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings);
-                var dbResult = dataprovider.Search(userGroupParameters);
-                DataContractQueryResult<List<UserGroup>> result = null;
-                if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                    result = new DataContractQueryResult<List<UserGroup>>(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                else result = new DataContractQueryResult<List<UserGroup>>(ResultStateTypes.Success, (int)dbResult.QueryResultType, string.Empty, dbResult.ResultObject);
-                return result;
+                using (IDataProvider<UserGroup, UserGroupParameters> dataprovider = new UserGroupDataProvider(ConnectionSettings))
+                {
+                    return ToResult(dataprovider.Search(userGroupParameters));
+                }
             });
         }
 
@@ -270,17 +280,16 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult> ChangeUserRight(UserRightParameters parameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. ChangeUserRight. Enter");
+
+            return await Task.Run(() =>
             {
                 using (IDataProviderManager dpManager = new DataProviderManager(ConnectionSettings))
                 {
                     var dbResult = dpManager.ExecuteNoneQuerySP(parameters.SPNames[UserRightParameterTypes.ChangeUserRight], parameters,
                         UserRightParameterTypes.ChangeUserRight);
-                    DataContractQueryResult result = null;
-                    if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                        result = new DataContractQueryResult(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                    else result = new DataContractQueryResult(ResultStateTypes.Success, (int)dbResult.QueryResultType);
-                    return result;
+
+                    return ToResult(dbResult);
                 }
             });
         }
@@ -292,17 +301,16 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult> ChangeUserGroupRight(UserRightParameters parameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. ChangeUserGroupRight. Enter");
+
+            return await Task.Run(() =>
             {
                 using (IDataProviderManager dpManager = new DataProviderManager(ConnectionSettings))
                 {
                     var dbResult = dpManager.ExecuteNoneQuerySP(parameters.SPNames[UserRightParameterTypes.ChangeUserGroupRight], parameters,
                         UserRightParameterTypes.ChangeUserGroupRight);
-                    DataContractQueryResult result = null;
-                    if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                        result = new DataContractQueryResult(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                    else result = new DataContractQueryResult(ResultStateTypes.Success, (int)dbResult.QueryResultType);
-                    return result;
+
+                    return ToResult(dbResult);
                 }
             });
         }
@@ -314,18 +322,23 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult<RightStatusTypes>> GetUserRightStatusType(UserRightParameters parameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. GetUserRightStatusType. Enter");
+
+            return await Task.Run(() =>
             {
                 using (IDataProviderManager dpManager = new DataProviderManager(ConnectionSettings))
                 {
                     var dbResult = dpManager.ExecuteScalarSP(parameters.SPNames[UserRightParameterTypes.GetUserRightsStatus], parameters,
                         UserRightParameterTypes.GetUserRightsStatus);
-                    DataContractQueryResult<RightStatusTypes> result = null;
+
                     if (dbResult.QueryResultType != DatabaseQueryResultTypes.Success)
-                        result = new DataContractQueryResult<RightStatusTypes>(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
-                    else result = new DataContractQueryResult<RightStatusTypes>(ResultStateTypes.Success, (int)dbResult.QueryResultType, dbResult.ResultMessage,
+                        return new DataContractQueryResult<RightStatusTypes>(ResultStateTypes.Failed, (int)dbResult.QueryResultType, dbResult.ResultMessage);
+
+                    return new DataContractQueryResult<RightStatusTypes>(
+                        ResultStateTypes.Success,
+                        (int)dbResult.QueryResultType,
+                        dbResult.ResultMessage,
                         (RightStatusTypes)(byte)dbResult.ResultObject);
-                    return result;
                 }
             });
         }
@@ -337,14 +350,14 @@ namespace BP.DataService.Plugins.Users
         /// <returns></returns>
         public async Task<DataContractQueryResult<Dictionary<Right, RightStatusTypes>>> GetUserRights(UserRightParameters parameters)
         {
-            return await Task.Factory.StartNew(() =>
+            Logger.Log.Debug("UserContract. GetUserRights. Enter");
+
+            return await Task.Run(() =>
             {
                 using (IDataProviderManager dpManager = new DataProviderManager(ConnectionSettings))
                 {
-                    //var dbResult = dpManager.ExecuteListSP(parameters.SPNames[UserRightParameterTypes.GetUserRightsStatus], parameters,
-                    //    UserRightParameterTypes.GetUserRightsStatus);
-                    DataContractQueryResult<Dictionary<Right, RightStatusTypes>> result = null;
-                    return result;
+                    // TODO: implement once ExecuteListSP is available.
+                    return new DataContractQueryResult<Dictionary<Right, RightStatusTypes>>(ResultStateTypes.Failed, (int)DatabaseQueryResultTypes.None, "Not implemented.");
                 }
             });
         }

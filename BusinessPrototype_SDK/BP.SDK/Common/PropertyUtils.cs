@@ -10,6 +10,7 @@ namespace BP.SDK.Common
     /// Implements Property Utils
     /// 
     /// 2017/08/03 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class PropertyUtils : IPropertyUtils
     {
@@ -19,25 +20,19 @@ namespace BP.SDK.Common
         /// Use for sort of object property names
         /// </summary>
         /// <param name="obj">Object for sort a properties</param>
-        /// <returns></returns>
+        /// <returns>
+        /// Lazily ordered public instance properties. Re-enumerating the result
+        /// re-runs the sort; materialize it (e.g. <c>.ToList()</c>) if reused.
+        /// </returns>
         public IOrderedEnumerable<PropertyInfo> GetOrderedProperties(object obj)
         {
             if (obj == null)
-                throw new ArgumentNullException("GetOrderedProperties");
+                throw new ArgumentNullException(nameof(obj));
 
-            try
-            {
-                var type = obj.GetType();
-                var unOrderedProperties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
-                var orderedProperties =
-                    type.GetProperties().OrderBy(item => item.Name);
+            var type = obj.GetType();
+            var properties = type.GetProperties(BindingFlags.Public | BindingFlags.Instance);
 
-                return orderedProperties;
-            }
-            catch (Exception ex)
-            {
-                throw ex;
-            }
+            return properties.OrderBy(item => item.Name, StringComparer.Ordinal);
         }
 
         /// <summary>
@@ -45,56 +40,55 @@ namespace BP.SDK.Common
         /// </summary>
         /// <param name="obj">Object for return of property value</param>
         /// <param name="propertyName">Property name</param>
-        /// <returns></returns>
+        /// <returns>Property value.</returns>
         public object GetPropertyValue(object obj, string propertyName)
         {
             if (obj == null)
-                throw new ArgumentNullException("GetPropertyValue");
+                throw new ArgumentNullException(nameof(obj));
 
-            try
-            {
-                var propertyInfo = obj.GetType().GetProperty(propertyName, BindingFlags.Public |
-                    BindingFlags.Instance);
-                if (propertyInfo == null)
-                    throw new ArgumentException(string.Format(
-                        "GetPropertyValue. Property '{0}' is not found!", propertyInfo), "property");
+            if (string.IsNullOrWhiteSpace(propertyName))
+                throw new ArgumentException("Property name is empty.", nameof(propertyName));
 
-                return propertyInfo.GetValue(obj, null);
-            }
-            catch (Exception ex)
-            {
-                throw ex;
-            }
+            var propertyInfo = obj.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
+
+            if (propertyInfo == null)
+                throw new ArgumentException(string.Format("Property '{0}' was not found on type '{1}'.", propertyName, obj.GetType().FullName), nameof(propertyName));
+
+            if (propertyInfo.GetIndexParameters().Length > 0)
+                throw new ArgumentException(string.Format("Property '{0}' is an indexer and cannot be read without index arguments.", propertyName), nameof(propertyName));
+
+            if (!propertyInfo.CanRead)
+                throw new ArgumentException(string.Format("Property '{0}' has no public getter.", propertyName), nameof(propertyName));
+
+            return propertyInfo.GetValue(obj, null);
         }
 
         /// <summary>
         /// Use for Set property value
         /// </summary>
-        /// <param name="obj">Object for return of property value</param>
+        /// <param name="obj">Object for set of property value</param>
         /// <param name="propertyName">Property name</param>
-        /// <param name="newValue">New value for property</param>
+        /// <param name="newValue">New value for property (may be <c>null</c>).</param>
         public void SetPropertyValue(object obj, string propertyName, object newValue)
         {
             if (obj == null)
-                throw new ArgumentNullException("obj");
+                throw new ArgumentNullException(nameof(obj));
 
-            if (newValue == null)
-                throw new ArgumentNullException("newValue");
+            if (string.IsNullOrWhiteSpace(propertyName))
+                throw new ArgumentException("Property name is empty.", nameof(propertyName));
 
-            try
-            {
-                var propertyInfo = obj.GetType().GetProperty(propertyName, BindingFlags.Public |
-                    BindingFlags.Instance);
-                if (propertyInfo == null)
-                    throw new ArgumentException(string.Format(
-                        "GetPropertyValue. Property '{0}' is not found!", propertyInfo), "property");
+            var propertyInfo = obj.GetType().GetProperty(propertyName, BindingFlags.Public | BindingFlags.Instance);
 
-                propertyInfo.SetValue(obj, newValue);
-            }
-            catch (Exception ex)
-            {
-                throw ex;
-            }
+            if (propertyInfo == null)
+                throw new ArgumentException(string.Format("Property '{0}' was not found on type '{1}'.", propertyName, obj.GetType().FullName), nameof(propertyName));
+
+            if (propertyInfo.GetIndexParameters().Length > 0)
+                throw new ArgumentException(string.Format("Property '{0}' is an indexer and cannot be set without index arguments.", propertyName), nameof(propertyName));
+
+            if (!propertyInfo.CanWrite)
+                throw new ArgumentException(string.Format("Property '{0}' has no public setter.", propertyName), nameof(propertyName));
+
+            propertyInfo.SetValue(obj, newValue, null);
         }
 
         #endregion

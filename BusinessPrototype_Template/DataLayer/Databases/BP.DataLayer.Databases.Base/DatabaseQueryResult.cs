@@ -6,6 +6,7 @@ namespace BP.DataLayer.Databases.Base
     /// Implements the Query Result data object
     /// 
     /// 2018/10/24 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class DatabaseQueryResult
     {
@@ -52,7 +53,17 @@ namespace BP.DataLayer.Databases.Base
         public DatabaseQueryResult(DatabaseQueryResultTypes queryResultType, string resultMessage)
         {
             QueryResultType = queryResultType;
-            ResultMessage = resultMessage;
+            ResultMessage = resultMessage ?? string.Empty;
+        }
+
+        #endregion
+
+        #region Methods
+
+        /// <inheritdoc />
+        public override string ToString()
+        {
+            return string.Concat("DatabaseQueryResult { QueryResultType = ", QueryResultType.ToString(), ", ResultMessage = ", ResultMessage ?? string.Empty, " }");
         }
 
         #endregion
@@ -62,6 +73,7 @@ namespace BP.DataLayer.Databases.Base
     /// Implements the Query Result data object
     /// 
     /// 2018/10/24 - Created, VTyagunov
+    /// 2026/12/01 - Created, VTyagunov
     /// </summary>
     /// <typeparam name="T">Type of the object to return</typeparam>
     public class DatabaseQueryResult<T> : DatabaseQueryResult
@@ -82,7 +94,6 @@ namespace BP.DataLayer.Databases.Base
         /// </summary>
         public DatabaseQueryResult() : base()
         {
-            
         }
 
         /// <summary>
@@ -91,7 +102,6 @@ namespace BP.DataLayer.Databases.Base
         /// <param name="queryResultType">Type of the Query Result</param>
         public DatabaseQueryResult(DatabaseQueryResultTypes queryResultType) : base(queryResultType)
         {
-            
         }
 
         /// <summary>
@@ -99,10 +109,8 @@ namespace BP.DataLayer.Databases.Base
         /// </summary>
         /// <param name="queryResultType">Type of the Query Result</param>
         /// <param name="resultMessage">Message of the Result</param>
-        public DatabaseQueryResult(DatabaseQueryResultTypes queryResultType, string resultMessage) :
-            base(queryResultType, resultMessage)
+        public DatabaseQueryResult(DatabaseQueryResultTypes queryResultType, string resultMessage) : base(queryResultType, resultMessage)
         {
-            
         }
 
         /// <summary>
@@ -111,10 +119,21 @@ namespace BP.DataLayer.Databases.Base
         /// <param name="queryResultType">Type of the Query Result</param>
         /// <param name="resultMessage">Message of the Result</param>
         /// <param name="resultObject">Object of the Result</param>
-        public DatabaseQueryResult(DatabaseQueryResultTypes queryResultType, string resultMessage, T resultObject) :
-            base(queryResultType, resultMessage)
+        public DatabaseQueryResult(DatabaseQueryResultTypes queryResultType, string resultMessage, T resultObject) : base(queryResultType, resultMessage)
         {
             ResultObject = resultObject;
+        }
+
+        #endregion
+
+        #region Methods
+
+        /// <inheritdoc />
+        public override string ToString()
+        {
+            return string.Concat("DatabaseQueryResult<", typeof(T).Name, "> { QueryResultType = ", QueryResultType.ToString(), 
+                ", ResultMessage = ", ResultMessage ?? string.Empty,
+                ", ResultObject = ", ResultObject == null ? "null" : "<" + typeof(T).Name + ">", " }");
         }
 
         #endregion

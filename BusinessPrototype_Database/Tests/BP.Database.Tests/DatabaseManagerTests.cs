@@ -1,6 +1,7 @@
 ﻿using Microsoft.VisualStudio.TestTools.UnitTesting;
 
 using System.Data;
+using System.Data.Common;
 using System.Data.SqlClient;
 using System.IO;
 
@@ -23,6 +24,7 @@ namespace BP.Database.Tests
     /// ATTENTION!!!
     /// 
     /// 2018/09/10 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     [TestClass]
     public class DatabaseManagerTests
@@ -243,7 +245,7 @@ GO";
                 Directory.CreateDirectory(_dataDir);
         }
 
-        private ItemTest ItemPopulator(SqlDataReader reader)
+        private ItemTest ItemPopulator(DbDataReader reader)
         {
             var item = new ItemTest()
             {

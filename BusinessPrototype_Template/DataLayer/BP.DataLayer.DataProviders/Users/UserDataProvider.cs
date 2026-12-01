@@ -1,7 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
-using System.Data.SqlClient;
+using System.Data.Common;
 
 using BP.Database;
 using BP.Database.Interfaces;
@@ -21,17 +21,15 @@ namespace BP.DataLayer.DataProviders.Users
     /// Implements the User Data Provider functionality
     /// 
     /// 2018/10/23 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class UserDataProvider : IDataProvider<User, UserParameters>
     {
         #region Variables
 
-        /// <summary>Flag for IDisposable pattern</summary>
-        private bool _disposed = false;
-        /// <summary>Connection String</summary>
-        private string _connectionString;
-        /// <summary>Database Manager</summary>
-        private IDatabaseManager _databaseManager;
+        private bool _disposed;
+        private readonly string _connectionString;
+        private readonly IDatabaseManager _databaseManager;
 
         #endregion
 
@@ -43,10 +41,15 @@ namespace BP.DataLayer.DataProviders.Users
         /// <param name="connectionSettings">Connection Settings object</param>
         public UserDataProvider(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("UserDataProvider. Ctr");
+            Logger.Log.Debug("UserDataProvider. Ctr. Enter");
+
+            if (connectionSettings == null)
+                throw new ArgumentNullException(nameof(connectionSettings));
 
             _connectionString = connectionSettings.ConnectionString;
             _databaseManager = new DatabaseManager(_connectionString);
+
+            Logger.Log.Debug("UserDataProvider. Ctr. Exit");
         }
 
         #endregion
@@ -60,10 +63,12 @@ namespace BP.DataLayer.DataProviders.Users
         /// </summary>
         public void Dispose()
         {
-            Logger.Log.Debug("UserDataProvider. Dispose");
+            Logger.Log.Debug("UserDataProvider. Dispose. Enter");
 
             Dispose(true);
             GC.SuppressFinalize(this);
+
+            Logger.Log.Debug("UserDataProvider. Dispose. Exit");
         }
 
         /// <summary>
@@ -72,18 +77,39 @@ namespace BP.DataLayer.DataProviders.Users
         /// <param name="disposing">Flag shows is need dispose or not need</param>
         protected virtual void Dispose(bool disposing)
         {
-            Logger.Log.Debug("UserDataProvider. Dispose");
+            if (_disposed)
+                return;
 
-            if (!_disposed)
-            {
-                if (disposing)
-                    _databaseManager.Dispose();
+            if (disposing)
+                _databaseManager?.Dispose();
 
-                _disposed = true;
-            }
+            _disposed = true;
         }
 
         #endregion
+
+        private DbParameter[] BuildParameters<TParams>(TParams parameters, OperationKeyTypes operation)
+        {
+            var input = SqlParameterTools.CreateSqlParameters(parameters, operation);
+            var output = SqlParameterTools.CreateSqlParameters(new StoredProcedureResult { Result = 0, ErrorNumber = 0, ErrorMessage = string.Empty }, operation);
+
+            var result = new DbParameter[input.Length + output.Length];
+            Array.Copy(input, result, input.Length);
+            Array.Copy(output, 0, result, input.Length, output.Length);
+            return result;
+        }
+
+        private DatabaseQueryResult ToQueryResult(DbParameter[] parameters)
+        {
+            var spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
+            return new DatabaseQueryResult((DatabaseQueryResultTypes)spResult.Result, spResult.ErrorMessage as string ?? string.Empty);
+        }
+
+        private DatabaseQueryResult<T> ToQueryResult<T>(DbParameter[] parameters, T value)
+        {
+            var spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
+            return new DatabaseQueryResult<T>((DatabaseQueryResultTypes)spResult.Result, spResult.ErrorMessage as string ?? string.Empty, value);
+        }
 
         /// <summary>
         /// Use for Add User to the table
@@ -92,40 +118,20 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult Add(UserParameters userParameters)
         {
-            Logger.Log.Debug("UserDataProvider. Add");
+            Logger.Log.Debug("UserDataProvider. Add. Enter");
 
             if (userParameters == null)
                 throw new ArgumentNullException(nameof(userParameters));
 
-            try
-            {
-                var userSqlParameters = SqlParameterTools.CreateSqlParameters<UserParameters>(userParameters, OperationKeyTypes.Add);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Add);
-                var parameters = new SqlParameter[userSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userSqlParameters, parameters, userSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                _databaseManager.ExecuteNonQueryTransaction("PROC_ADDNEWUSER", CommandType.StoredProcedure, parameters);
+            var parameters = BuildParameters(userParameters, OperationKeyTypes.Add);
+            _databaseManager.ExecuteNonQueryTransaction("PROC_ADDNEWUSER", CommandType.StoredProcedure, parameters);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
+            var result = ToQueryResult(parameters);
 
-                Logger.Log.InfoFormat("UserDataProvider. Add. User[Login: '{0}'] successfully added to the database",
-                    userParameters.Login);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserDataProvider. Add. User[Login: '{userParameters.Login}'] added. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -135,43 +141,23 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult Update(UserParameters userParameters)
         {
-            Logger.Log.Debug("UserDataProvider. Update");
+            Logger.Log.Debug("UserDataProvider. Update. Enter");
 
             if (userParameters == null)
                 throw new ArgumentNullException(nameof(userParameters));
 
-            if ((userParameters.ID == null) || (userParameters.ID == Guid.Empty))
-                throw new ArgumentException("Update. User ID cannot be null or empty!");
+            if (userParameters.ID == Guid.Empty)
+                throw new ArgumentException("Update. User ID cannot be empty.", nameof(userParameters));
 
-            try
-            {
-                var userSqlParameters = SqlParameterTools.CreateSqlParameters<UserParameters>(userParameters, OperationKeyTypes.Update);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Update);
-                var parameters = new SqlParameter[userSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userSqlParameters, parameters, userSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                _databaseManager.ExecuteNonQueryTransaction("PROC_UPDATEUSER", CommandType.StoredProcedure, parameters);
+            var parameters = BuildParameters(userParameters, OperationKeyTypes.Update);
+            _databaseManager.ExecuteNonQueryTransaction("PROC_UPDATEUSER", CommandType.StoredProcedure, parameters);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
+            var result = ToQueryResult(parameters);
 
-                Logger.Log.InfoFormat("UserDataProvider. Update. User[Login: '{0}'] successfully updated in the database",
-                    userParameters.Login);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserDataProvider. Update. User[Login: '{userParameters.Login}'] updated. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -181,73 +167,42 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult<User> Get(UserParameters userParameters)
         {
-            Logger.Log.Debug("UserDataProvider. Get");
+            Logger.Log.Debug("UserDataProvider. Get. Enter");
 
             if (userParameters == null)
                 throw new ArgumentNullException(nameof(userParameters));
 
-            if ((userParameters.ID == null) || (userParameters.ID == Guid.Empty))
-                throw new ArgumentException("Get. User ID cannot be null or empty!");
+            if (userParameters.ID == Guid.Empty)
+                throw new ArgumentException("Get. User ID cannot be empty.", nameof(userParameters));
 
-            try
-            {
-                var userSqlParameters = SqlParameterTools.CreateSqlParameters<UserParameters>(userParameters, OperationKeyTypes.Get);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Get);
-                var parameters = new SqlParameter[userSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userSqlParameters, parameters, userSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                var newUser =_databaseManager.ExecuteTransaction<User>("PROC_GETUSER", CommandType.StoredProcedure, parameters, UserPopulator);
+            var parameters = BuildParameters(userParameters, OperationKeyTypes.Get);
+            var user = _databaseManager.ExecuteTransaction<User>("PROC_GETUSER", CommandType.StoredProcedure, parameters, UserPopulator);
+            var result = ToQueryResult(parameters, user);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<User>(resultParamOut, errorMessageOut, newUser);
-
-                Logger.Log.InfoFormat("UserDataProvider. Get. User[Login: '{0}'] get operation is successful",
-                    userParameters.Login);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserDataProvider. Get. User[Login: '{userParameters.Login}'] retrieved. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
         /// Use for Populate a User object
         /// </summary>
-        /// <param name="reader">SqlDataReader object</param>
-        /// <returns></returns>
-        private User UserPopulator(SqlDataReader reader)
+        private static User UserPopulator(DbDataReader reader)
         {
-            Logger.Log.Debug("UserDataProvider. UserPopulator");
-
-            try
+            return new User
             {
-                var user = new User();
-                user.ID = reader.GetDataType<Guid>("USERID");
-                user.UserGroupID = reader.GetDataType<Guid>("USERGROUPID");
-                user.Login = reader.GetDataType<string>("LOGIN");
-                user.PasswordHash = reader.GetDataType<string>("PASSWORD");
-                user.FirstName = reader.GetDataType<string>("FIRSTNAME", string.Empty);
-                user.MiddleName = reader.GetDataType<string>("MIDDLENAME", string.Empty);
-                user.LastName = reader.GetDataType<string>("LASTNAME", string.Empty);
-                user.CreateDateTime = reader.GetDataType<DateTime>("CREATIONDATETIME");
-                user.LastLoginDateTime = reader.GetDataType<DateTime?>("LASTLOGINDATETIME");
-                user.Blocked = reader.GetDataType<bool>("BLOCKED");
-                return user;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+                ID = reader.GetDataType<Guid>("USERID"),
+                UserGroupID = reader.GetDataType<Guid>("USERGROUPID"),
+                Login = reader.GetDataType<string>("LOGIN"),
+                PasswordHash = reader.GetDataType<string>("PASSWORD"),
+                FirstName = reader.GetDataType<string>("FIRSTNAME", string.Empty),
+                MiddleName = reader.GetDataType<string>("MIDDLENAME", string.Empty),
+                LastName = reader.GetDataType<string>("LASTNAME", string.Empty),
+                CreateDateTime = reader.GetDataType<DateTime>("CREATIONDATETIME"),
+                LastLoginDateTime = reader.GetDataType<DateTime?>("LASTLOGINDATETIME"),
+                Blocked = reader.GetDataType<bool>("BLOCKED")
+            };
         }
 
         /// <summary>
@@ -257,36 +212,19 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult<List<User>> GetList(UserParameters userParameters)
         {
-            Logger.Log.Debug("UserDataProvider. GetList");
+            Logger.Log.Debug("UserDataProvider. GetList. Enter");
 
-            try
-            {
-                var userSqlParameters = SqlParameterTools.CreateSqlParameters<UserParameters>(userParameters, OperationKeyTypes.GetList);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.GetList);
-                var parameters = new SqlParameter[userSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userSqlParameters, parameters, userSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userSqlParameters.Length, resultSqlParameters.Length);
+            if (userParameters == null)
+                throw new ArgumentNullException(nameof(userParameters));
 
-                var userList = _databaseManager.ExecuteListTransaction<User>("PROC_GETUSERLIST", CommandType.StoredProcedure, parameters, UserPopulator);
+            ThrowIfDisposed();
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<List<User>>(resultParamOut, errorMessageOut, userList);
+            var parameters = BuildParameters(userParameters, OperationKeyTypes.GetList);
+            var users = _databaseManager.ExecuteListTransaction<User>("PROC_GETUSERLIST", CommandType.StoredProcedure, parameters, UserPopulator);
+            var result = ToQueryResult(parameters, users);
 
-                Logger.Log.InfoFormat("UserDataProvider. GetList. Get List with Users operation is successful");
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserDataProvider. GetList. Retrieved {users?.Count ?? 0} users. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -296,43 +234,23 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult Delete(UserParameters userParameters)
         {
-            Logger.Log.Debug("UserDataProvider. Delete");
+            Logger.Log.Debug("UserDataProvider. Delete. Enter");
 
             if (userParameters == null)
                 throw new ArgumentNullException(nameof(userParameters));
 
-            if ((userParameters.ID == null) || (userParameters.ID == Guid.Empty))
-                throw new ArgumentException("Delete. User ID cannot be null or empty!");
+            if (userParameters.ID == Guid.Empty)
+                throw new ArgumentException("Delete. User ID cannot be empty.", nameof(userParameters));
 
-            try
-            {
-                var userSqlParameters = SqlParameterTools.CreateSqlParameters<UserParameters>(userParameters, OperationKeyTypes.Delete);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Delete);
-                var parameters = new SqlParameter[userSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userSqlParameters, parameters, userSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                _databaseManager.ExecuteNonQueryTransaction("PROC_DELETEUSER", CommandType.StoredProcedure, parameters);
+            var parameters = BuildParameters(userParameters, OperationKeyTypes.Delete);
+            _databaseManager.ExecuteNonQueryTransaction("PROC_DELETEUSER", CommandType.StoredProcedure, parameters);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult(resultParamOut, errorMessageOut);
+            var result = ToQueryResult(parameters);
 
-                Logger.Log.InfoFormat("UserDataProvider. Delete. User[Login: '{0}'] Delete operation is successful",
-                    userParameters.Login);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Info($"UserDataProvider. Delete. User[Login: '{userParameters.Login}'] deleted. Result: {result.QueryResultType}");
+            return result;
         }
 
         /// <summary>
@@ -342,40 +260,25 @@ namespace BP.DataLayer.DataProviders.Users
         /// <returns></returns>
         public DatabaseQueryResult<List<User>> Search(UserParameters userParameters)
         {
-            Logger.Log.Debug("UserDataProvider. Search");
+            Logger.Log.Debug("UserDataProvider. Search. Enter");
 
             if (userParameters == null)
                 throw new ArgumentNullException(nameof(userParameters));
 
-            try
-            {
-                var userSqlParameters = SqlParameterTools.CreateSqlParameters<UserParameters>(userParameters, OperationKeyTypes.Search);
-                var spResult = new StoredProcedureResult()
-                {
-                    Result = 0,
-                    ErrorNumber = 0,
-                    ErrorMessage = string.Empty
-                };
-                var resultSqlParameters = SqlParameterTools.CreateSqlParameters<StoredProcedureResult>(spResult, OperationKeyTypes.Search);
-                var parameters = new SqlParameter[userSqlParameters.Length + resultSqlParameters.Length];
-                Array.Copy(userSqlParameters, parameters, userSqlParameters.Length);
-                Array.Copy(resultSqlParameters, 0, parameters, userSqlParameters.Length, resultSqlParameters.Length);
+            ThrowIfDisposed();
 
-                var userList = _databaseManager.ExecuteListTransaction<User>("PROC_SEARCHUSERS", CommandType.StoredProcedure, parameters, UserPopulator);
+            var parameters = BuildParameters(userParameters, OperationKeyTypes.Search);
+            var users = _databaseManager.ExecuteListTransaction<User>("PROC_SEARCHUSERS", CommandType.StoredProcedure, parameters, UserPopulator);
+            var result = ToQueryResult(parameters, users);
 
-                spResult = SqlParameterTools.GetObjectFromSqlParameters<StoredProcedureResult>(parameters);
-                var resultParamOut = (DatabaseQueryResultTypes)spResult.Result;
-                var errorMessageOut = spResult.ErrorMessage as string ?? string.Empty;
-                var result = new DatabaseQueryResult<List<User>>(resultParamOut, errorMessageOut, userList);
+            Logger.Log.Info($"UserDataProvider. Search. Found {users?.Count ?? 0} users. Result: {result.QueryResultType}");
+            return result;
+        }
 
-                Logger.Log.InfoFormat("UserDataProvider. Search. The Search operation is successful",
-                    userParameters.Login);
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+        private void ThrowIfDisposed()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException(nameof(UserDataProvider));
         }
 
         #endregion

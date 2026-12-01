@@ -1,4 +1,5 @@
-﻿using System.Threading.Tasks;
+﻿using System;
+using System.Threading.Tasks;
 
 using BP.DataService.Base;
 using BP.DataService.Common;
@@ -12,6 +13,7 @@ namespace BP.DataService.WinService.Channels
     /// Presents Data Service Channel functionality
     /// 
     /// 2018/09/30 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class DataServiceChannel : DataServiceClientPlugin<IDataServiceContract>, IDataServiceContract
     {
@@ -24,7 +26,14 @@ namespace BP.DataService.WinService.Channels
         /// <returns></returns>
         public async Task<DataContractQueryResult> StartPlugin(string pluginName)
         {
-            Logger.Log.Debug("DataServiceChannel. StartPlugin");
+            Logger.Log.Debug("DataServiceChannel. StartPlugin. Enter");
+
+            if (string.IsNullOrWhiteSpace(pluginName))
+                throw new ArgumentException("Plugin name is empty.", nameof(pluginName));
+
+            if (TObject == null)
+                throw new InvalidOperationException("DataServiceChannel is not connected. Call Connect() first.");
+
             return await TObject.StartPlugin(pluginName);
         }
 
@@ -35,7 +44,14 @@ namespace BP.DataService.WinService.Channels
         /// <returns></returns>
         public async Task<DataContractQueryResult> StopPlugin(string pluginName)
         {
-            Logger.Log.Debug("DataServiceChannel. StopPlugin");
+            Logger.Log.Debug("DataServiceChannel. StopPlugin. Enter");
+
+            if (string.IsNullOrWhiteSpace(pluginName))
+                throw new ArgumentException("Plugin name is empty.", nameof(pluginName));
+
+            if (TObject == null)
+                throw new InvalidOperationException("DataServiceChannel is not connected. Call Connect() first.");
+
             return await TObject.StopPlugin(pluginName);
         }
 
@@ -45,7 +61,11 @@ namespace BP.DataService.WinService.Channels
         /// <returns></returns>
         public async Task<ResultStateTypes> CheckConnection()
         {
-            Logger.Log.Debug("DataServiceChannel. CheckConnection");
+            Logger.Log.Debug("DataServiceChannel. CheckConnection. Enter");
+
+            if (TObject == null)
+                return ResultStateTypes.Failed;
+
             return await TObject.CheckConnection();
         }
 

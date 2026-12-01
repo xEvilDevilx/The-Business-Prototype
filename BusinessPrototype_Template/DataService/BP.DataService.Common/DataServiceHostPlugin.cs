@@ -14,14 +14,20 @@ namespace BP.DataService.Common
     /// Implements Data Service Plugin functionality
     /// 
     /// 2018/09/27 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     /// <typeparam name="T">Type of the plugin interface</typeparam>
     public abstract class DataServiceHostPlugin<T> : IDataServiceHostPlugin
     {
         #region Variables
 
-        /// <summary>Service Host</summary>
-        private ServiceHost _serviceHost = null;
+        private static readonly string TypeName = typeof(T).Name;
+
+        private bool _disposed;
+        private ServiceHost _serviceHost;
+
+        // TODO: Move to settngs
+        private const string _dataServiceHostUri = "net.tcp://localhost:9002/";
 
         #endregion
 
@@ -42,65 +48,81 @@ namespace BP.DataService.Common
         /// <param name="connectionSettings">Connection Settings</param>
         public void Start(ConnectionSettingsExt connectionSettings)
         {
+            Logger.Log.Debug($"DataServiceHostPlugin<{TypeName}>. Start. Enter");
+
+            ThrowIfDisposed();
+
+            if (connectionSettings == null)
+                throw new ArgumentNullException(nameof(connectionSettings),
+                    "Connection Settings in the Start method parameter of the Data Service Host Plugin is null!");
+
+            ConnectionSettings = connectionSettings;
+
             try
             {
-                Logger.Log.DebugFormat("DataServiceHostPlugin<{0}>. Start", typeof(T).Name);
+                if (_serviceHost != null)
+                {
+                    try { _serviceHost.Close(); }
+                    catch (Exception ex)
+                    {
+                        Logger.Log.Warn($"DataServiceHostPlugin<{TypeName}>. Start. Failed to close existing host: {ex.Message}");
+                        _serviceHost.Abort();
+                    }
+                    finally
+                    {
+                        _serviceHost = null;
+                    }
+                }
 
-                if (connectionSettings == null)
-                    throw new ArgumentNullException(nameof(connectionSettings), 
-                        "Connection Settings in the Start method parameter of the Data Service Host Plugin is null!");
+                var addressBase = new[] { new Uri(new Uri(_dataServiceHostUri.TrimEnd('/', '\\') + "/"), typeof(T).Name) };
 
-                ConnectionSettings = connectionSettings;
-
-                if (_serviceHost != null) _serviceHost.Close();
-
-                var type = typeof(T);
-                var addressTCP = string.Format("net.tcp://{0}:{1}/{2}", "localhost", "9002", type.Name);
-
-                Uri[] addressBase = { new Uri(addressTCP) };
                 _serviceHost = new ServiceHost(this, addressBase);
 
-                var serviceMetadataBehavior = new ServiceMetadataBehavior();
-                var serviceThrottlingBehavior = new ServiceThrottlingBehavior();
-                serviceThrottlingBehavior.MaxConcurrentCalls = 500;
-                serviceThrottlingBehavior.MaxConcurrentInstances = 500;
-                serviceThrottlingBehavior.MaxConcurrentSessions = 50;
-
-                _serviceHost.Description.Behaviors.Add(serviceMetadataBehavior);
-                _serviceHost.Description.Behaviors.Add(serviceThrottlingBehavior);
-                if (!_serviceHost.Description.Behaviors.Contains(typeof(ServiceDebugBehavior)))
+                var serviceThrottlingBehavior = new ServiceThrottlingBehavior
                 {
-                    var serviceDebugBehavior = new ServiceDebugBehavior();
-                    serviceDebugBehavior.IncludeExceptionDetailInFaults = true;
-                    _serviceHost.Description.Behaviors.Add(serviceDebugBehavior);
-                }
-                else ((ServiceDebugBehavior)_serviceHost.Description.Behaviors[typeof(ServiceDebugBehavior)]).IncludeExceptionDetailInFaults = true;
+                    MaxConcurrentCalls = 500,
+                    MaxConcurrentInstances = 500,
+                    MaxConcurrentSessions = 50
+                };
 
-                var netTcpBinding = new NetTcpBinding();
-                netTcpBinding.MaxBufferSize = int.MaxValue;
-                netTcpBinding.MaxReceivedMessageSize = int.MaxValue;
-                netTcpBinding.ReaderQuotas = new XmlDictionaryReaderQuotas();
-                netTcpBinding.ReaderQuotas.MaxStringContentLength = int.MaxValue;
-                netTcpBinding.ReceiveTimeout = TimeSpan.MaxValue;
-                netTcpBinding.ReliableSession = new OptionalReliableSession();
-                netTcpBinding.ReliableSession.InactivityTimeout = TimeSpan.MaxValue;
+                _serviceHost.Description.Behaviors.Add(new ServiceMetadataBehavior());
+                _serviceHost.Description.Behaviors.Add(serviceThrottlingBehavior);
+
+                var debugBehavior = _serviceHost.Description.Behaviors.Find<ServiceDebugBehavior>();
+                if (debugBehavior == null)
+                {
+                    debugBehavior = new ServiceDebugBehavior();
+                    _serviceHost.Description.Behaviors.Add(debugBehavior);
+                }
+                debugBehavior.IncludeExceptionDetailInFaults = true;
+
+                var netTcpBinding = new NetTcpBinding
+                {
+                    MaxBufferSize = int.MaxValue,
+                    MaxReceivedMessageSize = int.MaxValue,
+                    ReaderQuotas = new XmlDictionaryReaderQuotas { MaxStringContentLength = int.MaxValue },
+                    ReceiveTimeout = TimeSpan.MaxValue,
+                    ReliableSession = new OptionalReliableSession { InactivityTimeout = TimeSpan.MaxValue },
+                    SendTimeout = TimeSpan.FromSeconds(60)
+                };
+
                 netTcpBinding.Security.Mode = SecurityMode.Message;
                 netTcpBinding.Security.Transport.ClientCredentialType = TcpClientCredentialType.Windows;
                 netTcpBinding.Security.Message.ClientCredentialType = MessageCredentialType.Windows;
                 netTcpBinding.Security.Transport.ProtectionLevel = ProtectionLevel.EncryptAndSign;
-                netTcpBinding.SendTimeout = new TimeSpan(0, 0, 60);
 
-                _serviceHost.AddServiceEndpoint(typeof(T), netTcpBinding, addressTCP);
+                _serviceHost.AddServiceEndpoint(typeof(T), netTcpBinding, addressBase[0]);
                 _serviceHost.AddServiceEndpoint(typeof(IMetadataExchange), MetadataExchangeBindings.CreateMexTcpBinding(), "mex");
-
                 _serviceHost.Open();
 
-                Logger.Log.InfoFormat("DataServiceHostPlugin<{0}>. Start. {1} host started.", typeof(T).Name, _serviceHost.BaseAddresses[0]);
+                Logger.Log.Info($"DataServiceHostPlugin<{TypeName}>. Start. {_serviceHost.BaseAddresses[0]} host started.");
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
-                Logger.Log.ErrorFormat("DataServiceHostPlugin<{0}>. Start. Details: {1}. Stacktrace: {2}",
-                    typeof(T).Name, ex.Message, ex.StackTrace);
+                Logger.Log.Error($"DataServiceHostPlugin<{TypeName}>. Start. Details: {ex.Message}. Stacktrace: {ex.StackTrace}");
+                _serviceHost?.Abort();
+                _serviceHost = null;
+                throw;
             }
         }
 
@@ -109,25 +131,67 @@ namespace BP.DataService.Common
         /// </summary>
         public void Stop()
         {
+            Logger.Log.Debug($"DataServiceHostPlugin<{TypeName}>. Stop. Enter");
+
             try
             {
-                Logger.Log.DebugFormat("DataServiceHostPlugin<{0}>. Stop", typeof(T).Name);
-
                 if (_serviceHost != null)
                 {
-                    _serviceHost.Close();
-                    _serviceHost = null;
+                    var address = _serviceHost.BaseAddresses.Count > 0 ? _serviceHost.BaseAddresses[0].ToString() : "<unknown>";
+
+                    try
+                    {
+                        _serviceHost.Close();
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Log.Warn($"DataServiceHostPlugin<{TypeName}>. Stop. Close failed, aborting: {ex.Message}");
+                        _serviceHost.Abort();
+                    }
+                    finally
+                    {
+                        _serviceHost = null;
+                    }
+
+                    Logger.Log.Info($"DataServiceHostPlugin<{TypeName}>. Stop. {address} host stopped.");
                 }
 
                 ConnectionSettings = null;
-
-                Logger.Log.InfoFormat("DataServiceHostPlugin<{0}>. Stop. {1} host started.", typeof(T).Name, _serviceHost.BaseAddresses[0]);
             }
-            catch(Exception ex)
+            catch (Exception ex)
             {
-                Logger.Log.ErrorFormat("DataServiceHostPlugin<{0}>. Stop. Details: {1}. Stacktrace: {2}",
-                    typeof(T).Name, ex.Message, ex.StackTrace);
+                Logger.Log.Error($"DataServiceHostPlugin<{TypeName}>. Stop. Details: {ex.Message}. Stacktrace: {ex.StackTrace}");
+                throw;
             }
+        }
+
+        /// <summary>
+        /// Use for Dispose current object
+        /// </summary>
+        public void Dispose()
+        {
+            if (_disposed)
+                return;
+
+            try
+            {
+                Stop();
+            }
+            catch (Exception ex)
+            {
+                Logger.Log.Error($"DataServiceHostPlugin<{TypeName}>. Dispose. Failed to stop host: {ex.Message}");
+            }
+            finally
+            {
+                _disposed = true;
+                GC.SuppressFinalize(this);
+            }
+        }
+
+        private void ThrowIfDisposed()
+        {
+            if (_disposed)
+                throw new ObjectDisposedException($"DataServiceHostPlugin<{TypeName}>");
         }
 
         #endregion

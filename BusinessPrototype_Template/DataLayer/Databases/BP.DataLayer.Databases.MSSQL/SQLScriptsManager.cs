@@ -11,9 +11,12 @@ namespace BP.DataLayer.Databases.MSSQL
     /// Implements SQL Scripts Manager functionality
     /// 
     /// 2018/10/16 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class SQLScriptsManager : ISQLScriptsManager
     {
+        private static readonly string AssemblyName = Assembly.GetExecutingAssembly().GetName().Name;
+
         /// <summary>
         /// Use for Get Clean script name from Full name
         /// </summary>
@@ -22,27 +25,30 @@ namespace BP.DataLayer.Databases.MSSQL
         /// <returns></returns>
         public string GetCleanScriptName(string fullScriptName, string databaseTypeName)
         {
-            string result = string.Empty;
+            if (string.IsNullOrEmpty(fullScriptName) || string.IsNullOrEmpty(databaseTypeName))
+                return fullScriptName ?? string.Empty;
 
-            try
+            var prefix = $"{AssemblyName}.{databaseTypeName}.";
+            var result = fullScriptName;
+
+            if (result.StartsWith(prefix, StringComparison.Ordinal))
             {
-                var assembly = Assembly.GetExecutingAssembly();
-                var assemblyName = assembly.GetName().Name;
-                if (!fullScriptName.Contains(assemblyName) ||
-                    !fullScriptName.Contains(databaseTypeName) ||
-                    !fullScriptName.Contains(InternalConstants.PostfixExtensionName))
+                result = result.Substring(prefix.Length);
+            }
+            else
+            {
+                if (!result.Contains(AssemblyName) ||
+                    !result.Contains(databaseTypeName) ||
+                    !result.Contains(InternalConstants.PostfixExtensionName))
                     return fullScriptName;
 
-                result = fullScriptName.Replace(assemblyName + ".", string.Empty).
-                    Replace(databaseTypeName + ".", string.Empty).
-                    Replace(InternalConstants.PostfixExtensionName, string.Empty);
+                result = result.Replace($"{AssemblyName}.", string.Empty).Replace($"{databaseTypeName}.", string.Empty);
+            }
 
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            if (result.EndsWith(InternalConstants.PostfixExtensionName, StringComparison.Ordinal))
+                result = result.Substring(0, result.Length - InternalConstants.PostfixExtensionName.Length);
+
+            return result;
         }
 
         /// <summary>
@@ -53,23 +59,22 @@ namespace BP.DataLayer.Databases.MSSQL
         /// <returns></returns>
         public List<int> GetCleanScriptVers(string[] fullScriptNames, string databaseTypeName)
         {
-            var result = new List<int>();
+            if (fullScriptNames == null)
+                throw new ArgumentNullException(nameof(fullScriptNames));
 
-            try
-            {
-                foreach (var fullScriptName in fullScriptNames)
-                {
-                    var cleanScriptName = GetCleanScriptName(fullScriptName, databaseTypeName);
-                    var scriptVer = int.Parse(cleanScriptName);
-                    result.Add(scriptVer);
-                }
+            var result = new List<int>(fullScriptNames.Length);
 
-                return result;
-            }
-            catch (Exception)
+            foreach (var fullScriptName in fullScriptNames)
             {
-                throw;
+                var cleanScriptName = GetCleanScriptName(fullScriptName, databaseTypeName);
+                int scriptVer;
+                if (!int.TryParse(cleanScriptName, out scriptVer))
+                    throw new FormatException($"Cannot parse SQL script version from '{fullScriptName}'.");
+
+                result.Add(scriptVer);
             }
+
+            return result;
         }
 
         /// <summary>
@@ -79,24 +84,21 @@ namespace BP.DataLayer.Databases.MSSQL
         /// <returns></returns>
         public List<string> GetScriptNames(string databaseTypeName)
         {
-            try
-            {
-                var dbScripts = new List<string>();
-                Assembly assembly = Assembly.GetExecutingAssembly();
-                string[] sqlScriptFullNames = assembly.GetManifestResourceNames();
+            if (string.IsNullOrEmpty(databaseTypeName))
+                throw new ArgumentException("Database type name is empty.", nameof(databaseTypeName));
 
-                for (int i = 0; i < sqlScriptFullNames.Length; i++)
-                {
-                    if (sqlScriptFullNames[i].Contains(databaseTypeName))
-                        dbScripts.Add(sqlScriptFullNames[i]);
-                }
+            var dbScripts = new List<string>();
+            var assembly = Assembly.GetExecutingAssembly();
+            var sqlScriptFullNames = assembly.GetManifestResourceNames();
 
-                return dbScripts;
-            }
-            catch (Exception)
+            foreach (var name in sqlScriptFullNames)
             {
-                throw;
+                if (name.IndexOf(databaseTypeName, StringComparison.Ordinal) >= 0)
+                    dbScripts.Add(name);
             }
+
+            dbScripts.Sort(StringComparer.Ordinal);
+            return dbScripts;
         }
 
         /// <summary>
@@ -106,21 +108,17 @@ namespace BP.DataLayer.Databases.MSSQL
         /// <returns></returns>
         public string GetScript(string scriptID)
         {
-            string result = "";
+            if (string.IsNullOrEmpty(scriptID))
+                throw new ArgumentException("Script ID is empty.", nameof(scriptID));
 
-            try
+            var assembly = Assembly.GetExecutingAssembly();
+            using (var stream = assembly.GetManifestResourceStream(scriptID))
             {
-                var assembly = Assembly.GetExecutingAssembly();
+                if (stream == null)
+                    throw new FileNotFoundException($"SQL script resource '{scriptID}' was not found.");
 
-                using (var stream = assembly.GetManifestResourceStream(scriptID))
                 using (var reader = new StreamReader(stream))
-                    result = reader.ReadToEnd();
-
-                return result;
-            }
-            catch (Exception)
-            {
-                throw;
+                    return reader.ReadToEnd();
             }
         }
     }

@@ -6,6 +6,6 @@
 */
 
 BEGIN
-	SELECT 'Point DB Done!'
+	SELECT 'Point DB is Done!'
 END
 GO

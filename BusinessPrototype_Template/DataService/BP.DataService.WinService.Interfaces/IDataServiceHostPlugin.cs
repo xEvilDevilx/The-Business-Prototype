@@ -1,4 +1,5 @@
 ﻿using BP.DataLayer.Databases.Base;
+using System;
 
 namespace BP.DataService.WinService.Interfaces
 {
@@ -7,7 +8,7 @@ namespace BP.DataService.WinService.Interfaces
     /// 
     /// 2018/09/27 - Created, VTyagunov
     /// </summary>
-    public interface IDataServiceHostPlugin
+    public interface IDataServiceHostPlugin : IDisposable
     {
         /// <summary>
         /// Use for Start Plugin host

@@ -1,7 +1,6 @@
 ﻿using System;
-using System.Collections.Generic;
 using System.Data;
-using System.Data.SqlClient;
+using System.Data.Common;
 
 using BP.Database;
 using BP.DataLayer.Databases.Base;
@@ -15,26 +14,23 @@ namespace BP.DataLayer.Databases.MSSQL
     /// Presents Base Database functionality interface for work with different databases (MSSQL, MySQL, etc)
     /// 
     /// 2018/10/08 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public class DatabaseAdministrator : IBaseDatabase
     {
         #region Variables
 
-        /// <summary>SQL Scripts Manager</summary>
-        private ISQLScriptsManager _sqlScriptsManager;
+        private readonly ISQLScriptsManager _sqlScriptsManager;
 
-        /// <summary>Default name of the Database</summary>
-        private const string _defaultDatabaseName = "BPDB";
-        /// <summary>Name of the Version table</summary>
-        private const string _versionTableName = "VERSION";
-        /// <summary>Key of the Database Version</summary>
-        private const string _dbVersionKey = "DBVersion";
+        private const string DefaultDatabaseName = "BPDB";
+        private const string VersionTableName = "VERSION";
+        private const string DbVersionKey = "DBVersion";
+        private const string MasterDatabaseName = "master";
 
         #region SQL
 
-        /// <summary>SQL script for check database exists</summary>
-        private const string _databaseExistsSQL = @"
-            IF NOT EXISTS (SELECT [NAME] FROM SYS.DATABASES WHERE [NAME] = '{0}')            
+        private const string DatabaseExistsSql = @"
+            IF NOT EXISTS (SELECT [NAME] FROM SYS.DATABASES WHERE [NAME] = @dbName)
             BEGIN
                 SELECT 0 as 'RESULT';
             END
@@ -43,70 +39,49 @@ namespace BP.DataLayer.Databases.MSSQL
                 SELECT 1 as 'RESULT';
             END";
 
-        /// <summary>Sql query for Create Database</summary>
-        private const string _createDatabaseSQL = @"
-            USE [MASTER];  
-            GO  
-
-            IF NOT EXISTS (SELECT [NAME] FROM SYS.DATABASES WHERE [NAME] = '{1}')            
+        private const string CreateDatabaseSql = @"
+            IF NOT EXISTS (SELECT [NAME] FROM SYS.DATABASES WHERE [NAME] = @dbName)
             BEGIN
-                DECLARE @DataDir NVARCHAR(256);
-    	        SET @DataDir = {0};
+                DECLARE @DataDir NVARCHAR(4000);
+                SET @DataDir = @dataDir;
 
-                DECLARE @CreateDBSql NVARCHAR(max);
-                SELECT @CreateDBSql = 
-                'CREATE DATABASE {1}  
-                ON   
-                (NAME = {1}_dat,  
-                    FILENAME = ''' + @DataDir + '{1}_dat.mdf'',  
-                    SIZE = 200,  
-                    MAXSIZE = UNLIMITED,  
-                    FILEGROWTH = 20%)  
-                LOG ON  
-                (NAME = {1}_log,  
-                    FILENAME = ''' + @DataDir + '{1}_log.ldf'',  
-                    SIZE = 20MB,  
-                    MAXSIZE = 200MB,  
-                    FILEGROWTH = 5MB)';
+                DECLARE @CreateDBSql NVARCHAR(MAX);
+                SELECT @CreateDBSql =
+                    'CREATE DATABASE ' + QUOTENAME(@dbName) + '
+                    ON
+                    (NAME = ' + QUOTENAME(@dbName + '_dat') + ',
+                        FILENAME = ''' + @DataDir + @dbName + '_dat.mdf'',
+                        SIZE = 200,
+                        MAXSIZE = UNLIMITED,
+                        FILEGROWTH = 20%)
+                    LOG ON
+                    (NAME = ' + QUOTENAME(@dbName + '_log') + ',
+                        FILENAME = ''' + @DataDir + @dbName + '_log.ldf'',
+                        SIZE = 20MB,
+                        MAXSIZE = 200MB,
+                        FILEGROWTH = 5MB)';
 
-				EXEC(@CreateDBSql);                
-            END
-            GO";
+                EXEC(@CreateDBSql);
+            END";
 
-        /// <summary>Sql query presents Default Data Directory</summary>
-        private const string _defaultDataDirSQL = @"
+        private const string DefaultDataDirSql = @"
             (SELECT SUBSTRING(physical_name, 1, CHARINDEX(N'master.mdf', LOWER(physical_name)) - 1)
-					FROM master.sys.master_files
-					WHERE database_id = 1 AND file_id = 1)";
+                    FROM master.sys.master_files
+                    WHERE database_id = 1 AND file_id = 1)";
 
-        /// <summary>Sql query for Create Version table</summary>
-        private const string _createVersionTableSQL = @"
-            USE {0};
-            GO
-
+        private const string CreateVersionTableSql = @"
             IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.TABLES
-                WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = '{1}')
+                WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = @tableName)
             BEGIN
-              CREATE TABLE [dbo].[{1}] (
+              CREATE TABLE [dbo].[VERSION] (
                 [KEY] [NVARCHAR](20) NOT NULL,
-	            [VALUE] [NVARCHAR](10) NOT NULL DEFAULT (''),
-                CONSTRAINT [PK_{1}] PRIMARY KEY CLUSTERED
-                (
-                    [KEY] ASC
-                )
+                [VALUE] [NVARCHAR](10) NOT NULL DEFAULT (''),
+                CONSTRAINT [PK_VERSION] PRIMARY KEY CLUSTERED ([KEY] ASC)
               )
-            END
-            GO";
+            END";
 
-        /// <summary>SQL query for Update Database Version</summary>
-        private const string _updateDatabaseVersionSQL = @"
-            USE {0};
-            GO
-
-            BEGIN
-                UPDATE [dbo].[{1}] SET [VALUE] = {2} WHERE [KEY] = '{3}'
-            END
-            GO";
+        private const string UpdateDatabaseVersionSql = @"
+            UPDATE [dbo].[VERSION] SET [VALUE] = @value WHERE [KEY] = @key";
 
         #endregion
 
@@ -119,9 +94,11 @@ namespace BP.DataLayer.Databases.MSSQL
         /// </summary>
         public DatabaseAdministrator()
         {
-            Logger.Log.Debug("DatabaseAdministrator. Ctr");
+            Logger.Log.Debug("DatabaseAdministrator. Ctr. Enter");
 
             _sqlScriptsManager = new SQLScriptsManager();
+
+            Logger.Log.Debug("DatabaseAdministrator. Ctr. Exit");
         }
 
         #endregion
@@ -135,104 +112,70 @@ namespace BP.DataLayer.Databases.MSSQL
         /// <returns></returns>
         public bool CheckDatabaseExists(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("DatabaseAdministrator. CheckDatabaseExists");
+            Logger.Log.Debug("DatabaseAdministrator. CheckDatabaseExists. Enter");
 
             if (connectionSettings == null)
                 throw new ArgumentNullException(nameof(connectionSettings));
 
+            var newDbName = string.IsNullOrEmpty(connectionSettings.DatabaseName) ? DefaultDatabaseName : connectionSettings.DatabaseName;
+
+            ValidateSimpleIdentifier(newDbName, nameof(connectionSettings.DatabaseName));
+
+            var originalDbName = connectionSettings.DatabaseName;
+
             try
             {
-                // Database name
-                string masterDBName = "master";
-                string newDBName = string.Empty;
-                if (string.IsNullOrEmpty(connectionSettings.DatabaseName))
-                    newDBName = _defaultDatabaseName;
-                else newDBName = connectionSettings.DatabaseName;
-
-                string oldDatabaseName = connectionSettings.DatabaseName;
-                connectionSettings.DatabaseName = masterDBName;
-                string connectionString = CreateConnectionString(connectionSettings);                
+                connectionSettings.DatabaseName = MasterDatabaseName;
+                var connectionString = CreateConnectionString(connectionSettings);
                 using (var databaseManager = new DatabaseManager(connectionString))
                 {
-                    var databaseExistsSQL = string.Format(_databaseExistsSQL, newDBName);
-                    var dbExists = databaseManager.Execute<Boolean>(databaseExistsSQL, CommandType.Text, new SqlParameter[0],
-                        DatabaseExistsPopulator);
+                    var parameters = new DbParameter[]
+                    {
+                        new System.Data.SqlClient.SqlParameter("@dbName", newDbName)
+                    };
 
-                    connectionSettings.DatabaseName = oldDatabaseName;
-                    return dbExists;
+                    return databaseManager.Execute(DatabaseExistsSql, CommandType.Text, parameters, DatabaseExistsPopulator);
                 }
             }
-            catch (Exception)
+            finally
             {
-                throw;
+                connectionSettings.DatabaseName = originalDbName;
             }
         }
 
         /// <summary>
         /// Use for Create a Connection String
         /// </summary>
-        /// <param name="connectionSettings">Connection Settings object</param>
-        /// <returns></returns>
         private string CreateConnectionString(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("DatabaseAdministrator. CreateConnectionString");
+            Logger.Log.Debug("DatabaseAdministrator. CreateConnectionString. Enter");
 
             if (connectionSettings == null)
                 throw new ArgumentNullException(nameof(connectionSettings));
 
             if (string.IsNullOrEmpty(connectionSettings.SqlServerName))
-                throw new ArgumentNullException(nameof(connectionSettings.SqlServerName));
+                throw new ArgumentNullException(nameof(connectionSettings), "SqlServerName must be set.");
 
             if (!connectionSettings.WindowsAuth && string.IsNullOrEmpty(connectionSettings.DatabaseUserName))
-                throw new ArgumentNullException(nameof(connectionSettings.DatabaseUserName),
-                    @"For a Create Database it use a SQL Server Authentication, therefore 
-                    DatabaseUserName can not be null or empty!");
+                throw new ArgumentNullException(nameof(connectionSettings), "SQL Server Authentication is enabled, so DatabaseUserName is required.");
 
             if (!connectionSettings.WindowsAuth && string.IsNullOrEmpty(connectionSettings.DatabaseUserPassword))
-                throw new ArgumentNullException(nameof(connectionSettings.DatabaseUserPassword),
-                    @"For a Create Database it use a SQL Server Authentication, therefore 
-                    DatabaseUserPassword can not be null or empty!");
+                throw new ArgumentNullException(nameof(connectionSettings), "SQL Server Authentication is enabled, so DatabaseUserPassword is required.");
 
-            // Data Directory
-            string dataDir = string.Empty;
-            if (string.IsNullOrEmpty(connectionSettings.DataDir))
-                dataDir = _defaultDataDirSQL;
-            else dataDir = connectionSettings.DataDir;
+            var dbName = string.IsNullOrEmpty(connectionSettings.DatabaseName) ? DefaultDatabaseName : connectionSettings.DatabaseName;
 
-            // Sql Server Name
-            var sqlServerName = connectionSettings.SqlServerName;
+            var windowsAuth = connectionSettings.WindowsAuth;
 
-            // Database name
-            string dbName = string.Empty;
-            if (string.IsNullOrEmpty(connectionSettings.DatabaseName))
-                dbName = _defaultDatabaseName;
-            else dbName = connectionSettings.DatabaseName;
+            var connectionString = DatabaseUtils.CreateConnectionString(
+                connectionSettings.SqlServerName,
+                dbName,
+                windowsAuth,
+                windowsAuth ? string.Empty : connectionSettings.DatabaseUserName,
+                windowsAuth ? string.Empty : connectionSettings.DatabaseUserPassword,
+                connectionSettings.ConnectionType);
 
-            // Windows Authantication
-            bool windowsAuth = connectionSettings.WindowsAuth;
-
-            // Database User Name
-            string dbUserName = string.Empty;
-            if (!windowsAuth)
-                dbUserName = connectionSettings.DatabaseUserName;
-
-            // Database User Password
-            var dbUserPassword = string.Empty;
-            if (!windowsAuth)
-                dbUserPassword = connectionSettings.DatabaseUserPassword;
-
-            // Connection Type
-            var connectionType = connectionSettings.ConnectionType;
-
-            //if (!Directory.Exists(dataDir))
-            //    DirectoryAdvanced.CreateDirectoryFullAcess(dataDir);
-
-            // Connection String for Master database
-            string connectionString = DatabaseUtils.CreateConnectionString(sqlServerName, dbName, windowsAuth,
-                dbUserName, dbUserPassword, connectionType);
-
-            Logger.Log.InfoFormat("DatabaseAdministrator. CreateConnectionString. The Connection String is created: [{0}]",
-                connectionString);
+            Logger.Log.Debug($"DatabaseAdministrator. CreateConnectionString. Connection String created: [{MaskPassword(connectionString)}]");
+            Logger.Log.Debug("DatabaseAdministrator. CreateConnectionString. Exit");
             return connectionString;
         }
 
@@ -242,72 +185,72 @@ namespace BP.DataLayer.Databases.MSSQL
         /// <param name="connectionSettings">Connection Settings object</param>
         public void CreateDatabase(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("DatabaseAdministrator. CreateDatabase");
+            Logger.Log.Debug("DatabaseAdministrator. CreateDatabase. Enter");
 
             if (connectionSettings == null)
                 throw new ArgumentNullException(nameof(connectionSettings));
 
-            // Data Directory
-            string dataDir = string.Empty;
-            if (string.IsNullOrEmpty(connectionSettings.DataDir))
-                dataDir = _defaultDataDirSQL;
-            else dataDir = connectionSettings.DataDir;
+            var newDbName = string.IsNullOrEmpty(connectionSettings.DatabaseName) ? DefaultDatabaseName : connectionSettings.DatabaseName;
 
-            // Database name
-            string masterDBName = "master";
-            string newDBName = string.Empty;
-            if (string.IsNullOrEmpty(connectionSettings.DatabaseName))
-                newDBName = _defaultDatabaseName;
-            else newDBName = connectionSettings.DatabaseName;
+            ValidateSimpleIdentifier(newDbName, nameof(connectionSettings.DatabaseName));
+
+            var dataDir = string.IsNullOrEmpty(connectionSettings.DataDir) ? DefaultDataDirSql : connectionSettings.DataDir;
+            var originalDbName = connectionSettings.DatabaseName;
 
             try
             {
-                // Connection String for Master database
-                connectionSettings.DatabaseName = masterDBName;
-                string connectionString = CreateConnectionString(connectionSettings);                                               
-                using (var databaseManager = new DatabaseManager(connectionString))
+                // ---- Step 1: create the database (connect to master) ----
+                connectionSettings.DatabaseName = MasterDatabaseName;
+                var masterConnectionString = CreateConnectionString(connectionSettings);
+                using (var databaseManager = new DatabaseManager(masterConnectionString))
                 {
-                    var createDatabaseSQL = string.Format(_createDatabaseSQL, dataDir, newDBName);
-                    databaseManager.ExecuteNonQuery(createDatabaseSQL, CommandType.Text, null);
-                    bool dbExistsResult = databaseManager.DatabaseBase.CheckDBExists(newDBName);
-                    if (!dbExistsResult)
+                    var parameters = new DbParameter[]
                     {
-                        var message = string.Format("Database with name '{0}' wasn't created! Please check connection settings.", newDBName);
-                        throw new Exception(message);
-                    }
+                        new System.Data.SqlClient.SqlParameter("@dbName", newDbName),
+                        new System.Data.SqlClient.SqlParameter("@dataDir", dataDir)
+                    };
 
-                    Logger.Log.InfoFormat("DatabaseAdministrator. CreateDatabase. The Database with name '{0}' was created successful!", newDBName);                    
+                    databaseManager.ExecuteNonQuery(CreateDatabaseSql, CommandType.Text, parameters);
+
+                    if (!databaseManager.DatabaseBase.CheckDBExists(newDbName))
+                        throw new InvalidOperationException($"Database with name '{newDbName}' wasn't created! Please check connection settings.");
+
+                    Logger.Log.Info($"DatabaseAdministrator. CreateDatabase. The Database with name '{newDbName}' was created successful!");
                 }
 
-                // Connection String for BP database
-                connectionSettings.DatabaseName = newDBName;
-                connectionString = CreateConnectionString(connectionSettings);                
-                using (var databaseManager = new DatabaseManager(connectionString))
+                // ---- Step 2: create VERSION table and seed the row ----
+                connectionSettings.DatabaseName = newDbName;
+                var dbConnectionString = CreateConnectionString(connectionSettings);
+                using (var databaseManager = new DatabaseManager(dbConnectionString))
                 {
-                    var createVersionTableSQL = string.Format(_createVersionTableSQL, newDBName, _versionTableName);
-                    databaseManager.ExecuteNonQuery(createVersionTableSQL, CommandType.Text, null);
-                    bool tableExistsResult = databaseManager.DatabaseBase.CheckTableExists(_versionTableName);
-                    if (!tableExistsResult)
+                    var tableParams = new DbParameter[]
                     {
-                        var message = string.Format("Table with name '{0}' wasn't created in the {1} database! Please check connection settings.", 
-                            _versionTableName, newDBName);
-                        throw new Exception(message);
-                    }
+                        new System.Data.SqlClient.SqlParameter("@tableName", VersionTableName)
+                    };
+                    databaseManager.ExecuteNonQuery(CreateVersionTableSql, CommandType.Text, tableParams);
 
-                    Logger.Log.InfoFormat("DatabaseAdministrator. CreateDatabase. The table with name '{0}' in the {1} database was created successful!",
-                        _versionTableName, newDBName);
+                    if (!databaseManager.DatabaseBase.CheckTableExists(VersionTableName))
+                        throw new InvalidOperationException($"Table with name '{VersionTableName}' wasn't created in the {newDbName} database! Please check connection settings.");
 
-                    var addDefaultRow = string.Format("INSERT INTO [dbo].[{0}] ([KEY], [VALUE]) VALUES('{1}', '{2}')",
-                        _versionTableName, _dbVersionKey, 0);
-                    databaseManager.ExecuteNonQuery(addDefaultRow, CommandType.Text, null);
+                    Logger.Log.Info($"DatabaseAdministrator. CreateDatabase. The table with name '{VersionTableName}' in the {newDbName} database was created successful!");
+
+                    const string insertRow = "INSERT INTO [dbo].[VERSION] ([KEY], [VALUE]) VALUES (@key, @value)";
+                    var insertParams = new DbParameter[]
+                    {
+                        new System.Data.SqlClient.SqlParameter("@key", DbVersionKey),
+                        new System.Data.SqlClient.SqlParameter("@value", "0")
+                    };
+                    databaseManager.ExecuteNonQuery(insertRow, CommandType.Text, insertParams);
 
                     Logger.Log.Info("DatabaseAdministrator. CreateDatabase. Operation complete.");
                 }
             }
-            catch(Exception)
+            finally
             {
-                throw;
+                connectionSettings.DatabaseName = originalDbName;
             }
+
+            Logger.Log.Debug("DatabaseAdministrator. CreateDatabase. Exit");
         }
 
         /// <summary>
@@ -316,64 +259,80 @@ namespace BP.DataLayer.Databases.MSSQL
         /// <param name="connectionSettings">Connection Settings object</param>
         public void UpdateDatabase(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("DatabaseAdministrator. UpdateDatabase.");
+            Logger.Log.Debug("DatabaseAdministrator. UpdateDatabase. Enter");
 
-            try
+            if (connectionSettings == null)
+                throw new ArgumentNullException(nameof(connectionSettings));
+
+            var currentDbVersion = GetDatabaseVersion(connectionSettings);
+
+            var scriptsFolder = GetSqlScriptsFolderName(connectionSettings.DatabaseType);
+            var scriptNames = _sqlScriptsManager.GetScriptNames(scriptsFolder);
+            if (scriptNames == null)
+                throw new InvalidOperationException($"SQL script names collection is null for folder '{scriptsFolder}'.");
+
+            var connectionString = DatabaseUtils.CreateConnectionString(
+                connectionSettings.SqlServerName,
+                connectionSettings.DatabaseName,
+                connectionSettings.WindowsAuth,
+                connectionSettings.WindowsAuth ? string.Empty : connectionSettings.DatabaseUserName,
+                connectionSettings.WindowsAuth ? string.Empty : connectionSettings.DatabaseUserPassword,
+                connectionSettings.ConnectionType);
+
+            var nextVersion = currentDbVersion + 1;
+
+            using (var databaseManager = new DatabaseManager(connectionString))
             {
-                int currentDBVersion = GetDatabaseVersion(connectionSettings);
+                databaseManager.ExecuteNonQueryTransaction("BEGIN", CommandType.Text, null);
 
-                string sqlScriptsFolderName = string.Empty;
-                switch (connectionSettings.DatabaseType)
+                databaseManager.DatabaseBase.OpenConnection();
+
+                try
                 {
-                    case DatabaseTypes.Main:
-                        sqlScriptsFolderName = "MainDBSQL";
-                        break;
-                    case DatabaseTypes.Point:
-                        sqlScriptsFolderName = "PointDBSQL";
-                        break;
-                    case DatabaseTypes.WebSite:
-                        sqlScriptsFolderName = "WebSiteDBSQL";
-                        break;
-                }
+                    databaseManager.DatabaseBase.BeginTransaction();
 
-                List<string> scriptFullNames = _sqlScriptsManager.GetScriptNames(sqlScriptsFolderName);
-                var connectionString = DatabaseUtils.CreateConnectionString(connectionSettings.SqlServerName,
-                    connectionSettings.DatabaseName, connectionSettings.WindowsAuth, connectionSettings.DatabaseUserName,
-                    connectionSettings.DatabaseUserPassword, connectionSettings.ConnectionType);
-
-                var intVer = currentDBVersion + 1;
-                var ver = intVer.ToString("D6");
-
-                using (var databaseManager = new DatabaseManager(connectionString))
-                {
-                    foreach (var sql in scriptFullNames)
+                    foreach (var scriptFullName in scriptNames)
                     {
-                        if (sql.Contains(ver))
+                        if (!scriptFullName.Contains(nextVersion.ToString("D6")))
+                            continue;
+
+                        var sqlScript = _sqlScriptsManager.GetScript(scriptFullName);
+                        databaseManager.DatabaseBase.ExecuteNonQuery(sqlScript, CommandType.Text, null);
+
+                        nextVersion++;
+                    }
+
+                    var appliedVersion = nextVersion - 1;
+                    if (appliedVersion > currentDbVersion)
+                    {
+                        var updateParams = new DbParameter[]
                         {
-                            var sqlScript = _sqlScriptsManager.GetScript(sql);
-                            databaseManager.ExecuteNonQuery(sqlScript, CommandType.Text, null);
+                            new System.Data.SqlClient.SqlParameter("@value", appliedVersion),
+                            new System.Data.SqlClient.SqlParameter("@key", DbVersionKey)
+                        };
+                        databaseManager.DatabaseBase.ExecuteNonQuery(UpdateDatabaseVersionSql, CommandType.Text, updateParams);
 
-                            intVer++;
-                            ver = intVer.ToString("D6");
-                        }
+                        Logger.Log.Info($"DatabaseAdministrator. UpdateDatabase. The Database was updated from version '{currentDbVersion}' to '{appliedVersion}'.");
                     }
 
-                    intVer--;
-                    if (intVer > currentDBVersion)
+                    databaseManager.DatabaseBase.Commit();
+                }
+                catch
+                {
+                    try { databaseManager.DatabaseBase.Rollback(); }
+                    catch (Exception rbEx)
                     {
-                        var sqlQuery = string.Format(_updateDatabaseVersionSQL, connectionSettings.DatabaseName,
-                            _versionTableName, intVer, _dbVersionKey);
-                        databaseManager.ExecuteNonQuery(sqlQuery, CommandType.Text, null);
-
-                        Logger.Log.InfoFormat("DatabaseAdministrator. UpdateDatabase. The Database was updated from version '{0}' to '{1}'.",
-                            currentDBVersion, intVer);
+                        Logger.Log.Error("DatabaseAdministrator. UpdateDatabase. Rollback failed.", rbEx);
                     }
+                    throw;
+                }
+                finally
+                {
+                    databaseManager.DatabaseBase.CloseConnection();
                 }
             }
-            catch (Exception)
-            {
-                throw;
-            }
+
+            Logger.Log.Debug("DatabaseAdministrator. UpdateDatabase. Exit");
         }
 
         /// <summary>
@@ -382,51 +341,28 @@ namespace BP.DataLayer.Databases.MSSQL
         /// <param name="connectionSettings">Connection Settings object</param>
         public bool IsNeedDatabaseUpdate(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("DatabaseAdministrator. IsNeedDatabaseUpdate.");
+            Logger.Log.Debug("DatabaseAdministrator. IsNeedDatabaseUpdate. Enter");
 
-            try
-            {
-                string sqlScriptsFolderName = string.Empty;                
-                switch(connectionSettings.DatabaseType)
-                {
-                    case DatabaseTypes.Main:
-                        sqlScriptsFolderName = "MainDBSQL";
-                        break;
-                    case DatabaseTypes.Point:
-                        sqlScriptsFolderName = "PointDBSQL";
-                        break;
-                    case DatabaseTypes.WebSite:
-                        sqlScriptsFolderName = "WebSiteDBSQL";
-                        break;
-                }
+            if (connectionSettings == null)
+                throw new ArgumentNullException(nameof(connectionSettings));
 
-                // Get Last Script Version
-                List<string> dbScripts = _sqlScriptsManager.GetScriptNames(sqlScriptsFolderName);
-
-                if (dbScripts.Count > 0)
-                {
-                    string lastSqlScriptVersionString = _sqlScriptsManager.GetCleanScriptName(
-                        dbScripts[dbScripts.Count - 1], sqlScriptsFolderName);
-
-                    if (string.IsNullOrEmpty(lastSqlScriptVersionString))
-                        throw new FormatException(lastSqlScriptVersionString);
-
-                    var lastSqlScriptVersion = int.Parse(lastSqlScriptVersionString);
-
-                    // Get Current DB Version
-                    int currentDBVersion = GetDatabaseVersion(connectionSettings);
-
-                    // Check Is Need Update
-                    bool isNeedUpdate = currentDBVersion < lastSqlScriptVersion;
-                    return isNeedUpdate;
-                }
-
+            var scriptsFolder = GetSqlScriptsFolderName(connectionSettings.DatabaseType);
+            var dbScripts = _sqlScriptsManager.GetScriptNames(scriptsFolder);
+            if (dbScripts == null || dbScripts.Count == 0)
                 return false;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+
+            var lastName = _sqlScriptsManager.GetCleanScriptName(
+                dbScripts[dbScripts.Count - 1], scriptsFolder);
+
+            if (string.IsNullOrEmpty(lastName))
+                throw new FormatException($"Last SQL script name has an empty version part in folder '{scriptsFolder}'.");
+
+            int lastVersion;
+            if (!int.TryParse(lastName, out lastVersion))
+                throw new FormatException($"Cannot parse SQL script version '{lastName}' in folder '{scriptsFolder}'.");
+
+            var currentDbVersion = GetDatabaseVersion(connectionSettings);
+            return currentDbVersion < lastVersion;
         }
 
         /// <summary>
@@ -435,62 +371,112 @@ namespace BP.DataLayer.Databases.MSSQL
         /// <returns></returns>
         public int GetDatabaseVersion(ConnectionSettingsExt connectionSettings)
         {
-            Logger.Log.Debug("DatabaseAdministrator. GetDatabaseVersion.");
+            Logger.Log.Debug("DatabaseAdministrator. GetDatabaseVersion. Enter");
 
-            var connectionString = DatabaseUtils.CreateConnectionString(connectionSettings.SqlServerName, 
-                connectionSettings.DatabaseName, connectionSettings.WindowsAuth, connectionSettings.DatabaseUserName, 
-                connectionSettings.DatabaseUserPassword, connectionSettings.ConnectionType);
-            var sqlQuery = string.Format("SELECT [VALUE] FROM {0} WHERE [KEY] = '{1}'", 
-                _versionTableName, _dbVersionKey);
-            
-            try
+            if (connectionSettings == null)
+                throw new ArgumentNullException(nameof(connectionSettings));
+
+            var connectionString = DatabaseUtils.CreateConnectionString(
+                connectionSettings.SqlServerName,
+                connectionSettings.DatabaseName,
+                connectionSettings.WindowsAuth,
+                connectionSettings.WindowsAuth ? string.Empty : connectionSettings.DatabaseUserName,
+                connectionSettings.WindowsAuth ? string.Empty : connectionSettings.DatabaseUserPassword,
+                connectionSettings.ConnectionType);
+
+            const string sqlQuery = "SELECT [VALUE] FROM [dbo].[VERSION] WHERE [KEY] = @key";
+
+            using (var databaseManager = new DatabaseManager(connectionString))
             {
-                using (var databaseManager = new DatabaseManager(connectionString))
+                var parameters = new DbParameter[]
                 {
-                    var dbVersionStr = databaseManager.Execute<String>(sqlQuery, CommandType.Text, new SqlParameter[0],
-                        VersionPopulator);
-                    if (string.IsNullOrEmpty(dbVersionStr))
-                        throw new Exception("Database version can not be empty!");
+                    new System.Data.SqlClient.SqlParameter("@key", DbVersionKey)
+                };
 
-                    var result = int.Parse(dbVersionStr);
-                    
-                    Logger.Log.InfoFormat("DatabaseAdministrator. GetDatabaseVersion. Current Version of the {0} database is '{1}'.",
-                        connectionSettings.DatabaseName, dbVersionStr);
-                    return result;
-                }
-            }
-            catch(Exception)
-            {
-                throw;
+                var dbVersionStr = databaseManager.Execute<string>(sqlQuery, CommandType.Text, parameters, VersionPopulator);
+
+                int result;
+                if (string.IsNullOrEmpty(dbVersionStr) || !int.TryParse(dbVersionStr, out result))
+                    throw new InvalidOperationException($"Database version '{dbVersionStr}' is empty or invalid.");
+
+                Logger.Log.Info($"DatabaseAdministrator. GetDatabaseVersion. Current Version of the {connectionSettings.DatabaseName} database is '{dbVersionStr}'.");
+                return result;
             }
         }
 
         /// <summary>
         /// Use for populate Version field
         /// </summary>
-        /// <param name="reader">SqlDataReader object</param>
-        /// <returns></returns>
-        private String VersionPopulator(SqlDataReader reader)
+        private static string VersionPopulator(DbDataReader reader)
         {
-            Logger.Log.Debug("DatabaseAdministrator. VersionPopulator.");
-
-            var str = reader["VALUE"] as String;
-            return str;
+            return reader.IsDBNull(reader.GetOrdinal("VALUE")) ? null : reader.GetString(reader.GetOrdinal("VALUE"));
         }
 
         /// <summary>
         /// Use for populate Database Exists field
         /// </summary>
-        /// <param name="reader">SqlDataReader object</param>
-        /// <returns></returns>
-        private Boolean DatabaseExistsPopulator(SqlDataReader reader)
+        private static bool DatabaseExistsPopulator(DbDataReader reader)
         {
-            Logger.Log.Debug("DatabaseAdministrator. DatabaseExistsPopulator.");
+            return Convert.ToInt32(reader["RESULT"]) == 1;
+        }
 
-            var result = (int)reader["RESULT"];
-            if (result == 1)
-                return true;
-            else return false;
+        #endregion
+
+        #region Helpers
+
+        private static string GetSqlScriptsFolderName(DatabaseTypes databaseType)
+        {
+            switch (databaseType)
+            {
+                case DatabaseTypes.Main:
+                    return "MainDBSQL";
+                case DatabaseTypes.Point:
+                    return "PointDBSQL";
+                case DatabaseTypes.WebSite:
+                    return "WebSiteDBSQL";
+                default:
+                    throw new NotSupportedException($"Unsupported database type: {databaseType}.");
+            }
+        }
+
+        /// <summary>
+        /// Validates that an identifier contains only [A-Za-z0-9_].
+        /// DDL does not allow parameters for identifiers, so this whitelist
+        /// (combined with QUOTENAME server-side) prevents injection.
+        /// </summary>
+        private static void ValidateSimpleIdentifier(string value, string paramName)
+        {
+            if (string.IsNullOrEmpty(value))
+                throw new ArgumentException("Identifier is empty.", paramName);
+
+            for (int i = 0; i < value.Length; i++)
+            {
+                char c = value[i];
+                bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+                if (!ok)
+                    throw new ArgumentException("Identifier may contain only [A-Za-z0-9_]: {value}", paramName);
+            }
+        }
+
+        private static string MaskPassword(string connectionString)
+        {
+            if (string.IsNullOrEmpty(connectionString))
+                return connectionString;
+
+            try
+            {
+                var builder = new DbConnectionStringBuilder { ConnectionString = connectionString };
+                foreach (var key in new[] { "Password", "Pwd" })
+                {
+                    if (builder.ContainsKey(key))
+                        builder[key] = "***";
+                }
+                return builder.ConnectionString;
+            }
+            catch
+            {
+                return "<unprintable connection string>";
+            }
         }
 
         #endregion

@@ -4,10 +4,15 @@ namespace BP.SDK.Base.Plugins
 {
     /// <summary>
     /// Presents Plugin object
+    /// 
+    /// 2018/09/21 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     /// <typeparam name="T">Type of the Plugin</typeparam>
     public class Plugin<T> : IDisposable
     {
+        private bool _disposed;
+
         /// <summary>Name of the Plugin</summary>
         public string PluginName { get; set; }
         /// <summary>Name of the Plugin File</summary>
@@ -22,12 +27,24 @@ namespace BP.SDK.Base.Plugins
         /// </summary>
         public void Dispose()
         {
-            PluginName = string.Empty;
-            PluginFileName = string.Empty;
-            if (PluginData is IDisposable)
-                ((IDisposable)PluginData).Dispose();
-            PluginData = default(T);
-            IsActive = false;
+            if (_disposed)
+                return;
+
+            try
+            {
+                var disposable = PluginData as IDisposable;
+                disposable?.Dispose();
+            }
+            finally
+            {
+                PluginName = string.Empty;
+                PluginFileName = string.Empty;
+                PluginData = default(T);
+                IsActive = false;
+                _disposed = true;
+            }
+
+            GC.SuppressFinalize(this);
         }
     }
 }

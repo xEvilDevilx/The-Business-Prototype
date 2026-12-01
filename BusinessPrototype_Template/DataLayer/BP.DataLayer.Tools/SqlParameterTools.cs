@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Data.Common;
 using System.Data.SqlClient;
 using System.Linq;
 using System.Reflection;
@@ -17,136 +18,117 @@ namespace BP.DataLayer.Tools
     /// Presents SqlParameter Tools functionality
     /// 
     /// 2018/11/04 - Created, VTyagunov
+    /// 2026/12/01 - Modified, VTyagunov
     /// </summary>
     public static class SqlParameterTools
     {
         /// <summary>
-        /// Use for Create SqlParameters array
+        /// Use for Create DbParameters array
         /// </summary>
         /// <typeparam name="TObject">Type of the object for create sql parameters</typeparam>
         /// <param name="tObj">Object of the TObject type</param>
         /// <param name="operationKey">Business object property Operation Key</param>
         /// <returns></returns>
-        public static SqlParameter[] CreateSqlParameters<TObject>(TObject tObj, OperationKeyTypes operationKey)
+        public static DbParameter[] CreateSqlParameters<TObject>(TObject tObj, OperationKeyTypes operationKey)
         {
-            Logger.Log.Debug("SqlParameterTools. CreateSqlParameters");
+            Logger.Log.Debug("SqlParameterTools. CreateSqlParameters. Enter");
 
             if (tObj == null)
                 throw new ArgumentNullException(nameof(tObj));
 
-            try
+            var type = tObj.GetType();
+            var properties = type.GetProperties();
+            var sqlParameters = new List<DbParameter>();
+            foreach (var property in properties)
             {
-                Type type = tObj.GetType();
-                PropertyInfo[] allProperties = type.GetProperties();
-                PropertyInfo[] properties = allProperties.Where(x => Attribute.IsDefined(x, typeof(OperationsAttribute), false)).ToArray();
-                var sqlParameters = new List<SqlParameter>();
-                foreach (var property in properties)
-                {
-                    var operationsAttr = property.GetCustomAttribute<OperationsAttribute>();
-                    if (operationsAttr == null || !operationsAttr.OperationKeys.HasFlag(operationKey))
-                        continue;
+                var operationsAttr = property.GetCustomAttribute<OperationsAttribute>();
+                if (operationsAttr == null || !operationsAttr.OperationKeys.HasFlag(operationKey))
+                    continue;
 
-                    var parametersAttr = property.GetCustomAttribute<ParametersAttribute>();
-                    var propertyValue = property.GetValue(tObj);
-                    var sqlParameter = CreateSqlParameter(parametersAttr, propertyValue);
-                    if (sqlParameter != null)
-                        sqlParameters.Add(sqlParameter);
-                }
+                var parametersAttr = property.GetCustomAttribute<ParametersAttribute>();
+                var propertyValue = property.GetValue(tObj);
+                var sqlParameter = CreateSqlParameter(parametersAttr, propertyValue);
+                if (sqlParameter != null)
+                    sqlParameters.Add(sqlParameter);
+            }
 
-                return sqlParameters.ToArray();
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Debug("SqlParameterTools. CreateSqlParameters. Exit");
+            return sqlParameters.ToArray();
         }
 
         /// <summary>
-        /// Use for Create SqlParameters array
+        /// Use for Create DbParameters array
         /// </summary>
         /// <typeparam name="TObject">Type of the object for create sql parameters</typeparam>
         /// <param name="tObj">Object of the TObject type</param>
-        /// <param name="operationKey">Business object property Operation Key</param>
+        /// <param name="tPropertiesEnumType">Business object property Operation Key</param>
         /// <returns></returns>
-        public static SqlParameter[] CreateSqlParameters<TObject, TPropertiesEnum>(TObject tObj, TPropertiesEnum tPropertiesEnumType)
+        public static DbParameter[] CreateSqlParameters<TObject, TPropertiesEnum>(TObject tObj, TPropertiesEnum tPropertiesEnumType)
         {
-            Logger.Log.Debug("SqlParameterTools. CreateSqlParameters");
+            Logger.Log.Debug("SqlParameterTools. CreateSqlParameters. Enter");
 
             if (tObj == null)
                 throw new ArgumentNullException(nameof(tObj));
 
             if (!typeof(TPropertiesEnum).IsEnum)
-                throw new ArgumentException("TPropertiesEnum must be an enumerated type");
+                throw new ArgumentException("TPropertiesEnum must be an enumerated type.", nameof(tPropertiesEnumType));
 
-            try
+            var type = tObj.GetType();
+            var properties = type.GetProperties();
+            var sqlParameters = new List<DbParameter>();
+            foreach (var property in properties)
             {
-                Type type = tObj.GetType();
-                PropertyInfo[] allProperties = type.GetProperties();
-                PropertyInfo[] properties = allProperties.Where(x => Attribute.IsDefined(x, typeof(OperationsEnumAttribute), false)).ToArray();
-                var sqlParameters = new List<SqlParameter>();
-                foreach (var property in properties)
-                {
-                    var operationsAttr = property.GetCustomAttribute<OperationsEnumAttribute>();
-                    if (operationsAttr == null || !operationsAttr.OperationKeys.HasFlag(tPropertiesEnumType as Enum))
-                        continue;
+                var operationsAttr = property.GetCustomAttribute<OperationsEnumAttribute>();
+                if (operationsAttr == null || !operationsAttr.OperationKeys.HasFlag(tPropertiesEnumType as Enum))
+                    continue;
 
-                    var parametersAttr = property.GetCustomAttribute<ParametersAttribute>();
-                    var propertyValue = property.GetValue(tObj);
-                    var sqlParameter = CreateSqlParameter(parametersAttr, propertyValue);
-                    if (sqlParameter != null)
-                        sqlParameters.Add(sqlParameter);
-                }
+                var parametersAttr = property.GetCustomAttribute<ParametersAttribute>();
+                var propertyValue = property.GetValue(tObj);
+                var sqlParameter = CreateSqlParameter(parametersAttr, propertyValue);
+                if (sqlParameter != null)
+                    sqlParameters.Add(sqlParameter);
+            }
 
-                return sqlParameters.ToArray();
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Debug("SqlParameterTools. CreateSqlParameters. Exit");
+            return sqlParameters.ToArray();
         }
 
         /// <summary>
-        /// Use for Create SqlParameter object
+        /// Use for Create DbParameter object
         /// </summary>
         /// <typeparam name="T">Type of the object with value for set as SqlParameter Value</typeparam>
         /// <param name="parametersAttr">Object of the ParametersAttribute</param>
         /// <param name="valueForSet">Object with value for set as SqlParameter Value</param>
         /// <returns></returns>
-        private static SqlParameter CreateSqlParameter<T>(ParametersAttribute parametersAttr, T valueForSet)
+        private static DbParameter CreateSqlParameter<T>(ParametersAttribute parametersAttr, T valueForSet)
         {
-            Logger.Log.Debug("SqlParameterTools. CreateSqlParameter");
+            Logger.Log.Debug("SqlParameterTools. CreateSqlParameter. Enter");
 
             if (parametersAttr == null)
                 throw new ArgumentNullException(nameof(parametersAttr));
 
-            try
+            var sqlParameter = new SqlParameter(parametersAttr.Name, parametersAttr.Type)
             {
-                var sqlParameter = new SqlParameter(parametersAttr.Name, parametersAttr.Type);
-                sqlParameter.Direction = parametersAttr.Direction;
-                if (valueForSet == null)
-                {
-                    sqlParameter.Value = DBNull.Value;
-                    return sqlParameter;
-                }
+                Direction = parametersAttr.Direction
+            };
 
-                var tType = valueForSet.GetType();
-                if (tType == typeof(SecureString))
-                {
-                    var ss = valueForSet as SecureString;
-                    var hasStr = ss.SecureStringToHash();
-                    sqlParameter.Value = hasStr;
-                }
-                else
-                {
-                    sqlParameter.Value = valueForSet;
-                }
-
+            if (valueForSet == null)
+            {
+                sqlParameter.Value = DBNull.Value;
                 return sqlParameter;
             }
-            catch (Exception)
+
+            if (valueForSet is SecureString secureString)
             {
-                throw;
+                sqlParameter.Value = secureString.SecureStringToHash();
             }
+            else
+            {
+                sqlParameter.Value = valueForSet;
+            }
+
+            Logger.Log.Debug("SqlParameterTools. CreateSqlParameter. Exit");
+            return sqlParameter;
         }
 
         /// <summary>
@@ -155,39 +137,50 @@ namespace BP.DataLayer.Tools
         /// <typeparam name="T">Type of the object to return</typeparam>
         /// <param name="sqlParameters">SqlParameters collection</param>
         /// <returns></returns>
-        public static T GetObjectFromSqlParameters<T>(SqlParameter[] sqlParameters)
+        public static T GetObjectFromSqlParameters<T>(DbParameter[] sqlParameters)
         {
-            Logger.Log.Debug("SqlParameterTools. GetObjectFromSqlParameters");
+            Logger.Log.Debug("SqlParameterTools. GetObjectFromSqlParameters. Enter");
 
             if (sqlParameters == null)
                 throw new ArgumentNullException(nameof(sqlParameters));
 
-            try
+            var tObj = Activator.CreateInstance<T>();
+            var type = tObj.GetType();
+            var properties = type.GetProperties();
+
+            foreach (var property in properties)
             {
-                var tObj = Activator.CreateInstance<T>();
-                Type type = tObj.GetType();
-                PropertyInfo[] allProperties = type.GetProperties();
-                PropertyInfo[] properties = allProperties.Where(x => Attribute.IsDefined(x, typeof(ParametersAttribute), false)).ToArray();
-                foreach (var property in properties)
+                var parametersAttr = property.GetCustomAttribute<ParametersAttribute>();
+                if (parametersAttr == null)
+                    continue;
+
+                var parameter = sqlParameters.FirstOrDefault(a => a.ParameterName == parametersAttr.Name);
+                if (parameter == null || parameter.Value == null || parameter.Value == DBNull.Value || parameter.Direction == ParameterDirection.Input)
+                    continue;
+
+                var targetType = property.PropertyType;
+
+                // DbParameter.Value is object. Handle nullable and types requiring special conversion
+                if (targetType.IsInstanceOfType(parameter.Value))
                 {
-                    var parametersAttr = property.GetCustomAttribute<ParametersAttribute>();
-                    if (parametersAttr == null)
-                        continue;
-
-                    var parameter = sqlParameters.Where(a => a.ParameterName == parametersAttr.Name).FirstOrDefault();
-                    if (parameter == null || parameter.Value == null || (object)parameter.Value == DBNull.Value ||
-                        parameter.Direction == ParameterDirection.Input)
-                        continue;
-
                     property.SetValue(tObj, parameter.Value);
                 }
+                else
+                {
+                    try
+                    {
+                        property.SetValue(tObj, Convert.ChangeType(parameter.Value, Nullable.GetUnderlyingType(targetType) ?? targetType));
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Log.Error($"SqlParameterTools. GetObjectFromSqlParameters. Failed to set property '{property.Name}'.", ex);
+                        throw;
+                    }
+                }
+            }
 
-                return tObj;
-            }
-            catch (Exception)
-            {
-                throw;
-            }
+            Logger.Log.Debug("SqlParameterTools. GetObjectFromSqlParameters. Exit");
+            return tObj;
         }
     }
 }
